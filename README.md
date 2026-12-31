@@ -7,8 +7,9 @@ Tampilan memakai kartu gambar yang digambar dengan Pillow dan menu tombol
 bawah yang selalu terlihat.
 
 Dibangun dengan Python 3.10+, [pyTelegramBotAPI](https://github.com/eternnoir/pyTelegramBotAPI),
-dan [Pillow](https://python-pillow.org). Data disimpan di SQLite. Tanpa server
-database, tanpa cron, satu proses saja.
+[Pillow](https://python-pillow.org), dan [CairoSVG](https://cairosvg.org) untuk
+merender ikon [Lucide](https://lucide.dev) di kartu. Data disimpan di SQLite.
+Tanpa server database, tanpa cron, satu proses saja.
 
 ## Fitur
 
@@ -25,7 +26,7 @@ database, tanpa cron, satu proses saja.
 - **Deteksi bentrok** saat menambah jadwal yang tumpang tindih.
 - **Kelola jadwal** lewat tombol: jeda, aktifkan lagi, hapus.
 - **Kartu visual (Pillow).** Kartu sambutan, garis waktu harian, dan pengingat
-digambar sebagai PNG, bukan tumpukan teks dan emoji.
+digambar sebagai PNG dengan ikon Lucide, bukan tumpukan teks dan emoji.
 - **Menu bawah permanen.** Empat tombol besar selalu ada: Hari Ini, Tambah
 Jadwal, Semua Jadwal, Bantuan.
 - **Kontrol satu ketuk.** Tombol jawaban memakai kata lengkap: Selesai, Lewati,
@@ -62,7 +63,9 @@ schedule-task-bot/
 │   ├── models.py         dataclass Task, Progress, TaskDraft, konstanta
 │   ├── engine.py         aturan jadwal murni tanpa I/O dan tanpa Telegram
 │   ├── db.py             lapisan SQLite (Database)
-│   ├── cards.py          render kartu PNG dengan Pillow
+│   ├── cards.py          render kartu PNG dengan Pillow dan ikon Lucide
+│   ├── icons.py          loader ikon SVG Lucide dengan cache
+│   ├── assets/icons/     file SVG Lucide dan lisensi ISC
 │   ├── keyboards.py      semua keyboard dan format callback_data
 │   ├── views.py          teks caption, pesan, dan format HTML
 │   ├── handlers.py       handler perintah dan callback Telegram
@@ -85,6 +88,7 @@ Pemisahan lapisan:
 - `models.py` hanya bentuk data.
 - `engine.py` hanya aturan dan perhitungan. Mudah dites dengan jam palsu.
 - `db.py` hanya baca tulis SQLite.
+- `icons.py` merender SVG Lucide menjadi gambar RGBA dan menyimpannya di cache.
 - `cards.py` hanya menggambar kartu PNG dari model, tanpa I/O.
 - `views.py` dan `keyboards.py` hanya tampilan.
 - `handlers.py` merangkai Telegram ke `db` dan `engine`.
@@ -208,3 +212,6 @@ dokumentasi, terjemahan, sampai pull request kode. Baca
 
 [MIT](LICENSE) © 2026 devnovaa-id. Bebas dipakai, diubah, dan dijual kembali
 dengan mencantumkan lisensi yang sama.
+
+Ikon kartu berasal dari [Lucide](https://lucide.dev) dengan lisensi ISC.
+Salinan lisensi ada di `schedule_task/assets/icons/LICENSE`.

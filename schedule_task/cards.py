@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from . import engine
+from . import engine, icons
 from .models import STATUS_DONE, STATUS_EXPIRED, STATUS_SKIPPED, Progress, Task
 
 WIDTH = 1080
@@ -50,9 +50,9 @@ AMBER = (252, 211, 77)
 ROSE = (253, 164, 175)
 
 _STATUS_STYLE = {
-    STATUS_DONE: ("SELESAI", (16, 60, 45), GREEN, (52, 211, 153)),
-    STATUS_SKIPPED: ("DILEWATI", (51, 65, 85), SOFT, (148, 163, 184)),
-    STATUS_EXPIRED: ("TERLEWAT", (80, 53, 10), AMBER, (251, 191, 36)),
+    STATUS_DONE: ("SELESAI", (16, 60, 45), GREEN, "circle-check", GREEN),
+    STATUS_SKIPPED: ("DILEWATI", (51, 65, 85), SOFT, "skip-forward", (148, 163, 184)),
+    STATUS_EXPIRED: ("TERLEWAT", (80, 53, 10), AMBER, "siren", AMBER),
 }
 
 
@@ -87,6 +87,18 @@ def _canvas(height: int, top: tuple[int, int, int], bottom: tuple[int, int, int]
     glow_draw.ellipse((-260, height - 340, 360, height + 240), fill=(34, 211, 238, 40))
     glow = glow.filter(ImageFilter.GaussianBlur(120))
     return Image.alpha_composite(image.convert("RGBA"), glow).convert("RGB")
+
+
+def _paste_icon(
+    image: Image.Image,
+    name: str,
+    size: int,
+    color: tuple[int, int, int],
+    x: int,
+    y: int,
+) -> None:
+    glyph = icons.icon(name, size, color)
+    image.paste(glyph, (x, y), glyph)
 
 
 def _text_width(draw: ImageDraw.ImageDraw, text: str, font) -> int:
@@ -141,8 +153,15 @@ def _pill(
     return width
 
 
-def _brand_header(draw: ImageDraw.ImageDraw, at: datetime, accent: tuple[int, int, int]) -> None:
-    draw.text((PADDING, PADDING + 12), "SCHEDULE TASK", font=_font(26, True), fill=accent, anchor="lm")
+def _brand_header(
+    image: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    at: datetime,
+    accent: tuple[int, int, int],
+    icon_name: str,
+) -> None:
+    _paste_icon(image, icon_name, 32, accent, PADDING, PADDING - 4)
+    draw.text((PADDING + 46, PADDING + 12), "SCHEDULE TASK", font=_font(26, True), fill=accent, anchor="lm")
     clock = f"{at:%H:%M} WIB"
     font = _font(26, True)
     width = _text_width(draw, clock, font) + 40
@@ -164,14 +183,16 @@ def _png(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-def _status_for(task: Task, progress: Progress, due: datetime, at: datetime, active: bool) -> tuple[str, tuple, tuple, tuple]:
+def _status_for(
+    task: Task, progress: Progress, due: datetime, at: datetime, active: bool
+) -> tuple[str, tuple, tuple, str, tuple]:
     if progress.status in _STATUS_STYLE:
         return _STATUS_STYLE[progress.status]
     if active:
-        return ("AKTIF", (12, 74, 90), CYAN, (34, 211, 238))
+        return ("AKTIF", (12, 74, 90), CYAN, "play", CYAN)
     if due <= at:
-        return ("TERLAMBAT", (80, 25, 45), ROSE, (251, 113, 133))
-    return ("NANTI", (46, 36, 90), (196, 181, 253), ACCENT)
+        return ("TERLAMBAT", (80, 25, 45), ROSE, "siren", ROSE)
+    return ("NANTI", (46, 36, 90), (196, 181, 253), "clock", (196, 181, 253))
 
 
 def _timeline_items(blocks: list[Task], day: date) -> list[tuple]:
@@ -199,14 +220,15 @@ def render_today(blocks: list[Task], progress: dict[int, Progress], at: datetime
 
     image = _canvas(height, INK, INK_BOTTOM)
     draw = ImageDraw.Draw(image)
-    _brand_header(draw, at, ACCENT)
+    _brand_header(image, draw, at, ACCENT, "calendar-check")
     draw.text((PADDING, 118), _full_date(day), font=_font(46, True), fill=TEXT, anchor="la")
 
     if not blocks:
-        draw.rounded_rectangle((PADDING, 250, WIDTH - PADDING, 600), radius=32, fill=PANEL, outline=BORDER, width=2)
-        draw.text((WIDTH // 2, 370), "Belum ada jadwal hari ini", font=_font(44, True), fill=TEXT, anchor="mm")
+        draw.rounded_rectangle((PADDING, 240, WIDTH - PADDING, 590), radius=32, fill=PANEL, outline=BORDER, width=2)
+        _paste_icon(image, "calendar-x", 84, ACCENT, (WIDTH - 84) // 2, 278)
+        draw.text((WIDTH // 2, 420), "Belum ada jadwal hari ini", font=_font(44, True), fill=TEXT, anchor="mm")
         draw.text(
-            (WIDTH // 2, 440),
+            (WIDTH // 2, 492),
             "Tekan tombol Tambah Jadwal untuk mulai.",
             font=_font(30),
             fill=MUTED,
@@ -225,11 +247,12 @@ def render_today(blocks: list[Task], progress: dict[int, Progress], at: datetime
     card_gap = 16
     card_width = (WIDTH - PADDING * 2 - card_gap) // 2
     summary_top, summary_bottom = 206, 382
-    for index, (title, task, extra) in enumerate(
+    for index, (title, title_icon, task, extra) in enumerate(
         (
-            ("SEKARANG", active, None),
+            ("SEKARANG", "play", active, None),
             (
                 "BERIKUTNYA",
+                "clock",
                 following,
                 engine.format_duration(int((engine.due_dt(following, day) - at).total_seconds() // 60)) + " lagi"
                 if following
@@ -242,7 +265,8 @@ def render_today(blocks: list[Task], progress: dict[int, Progress], at: datetime
         draw.rounded_rectangle(
             (left, summary_top, right, summary_bottom), radius=28, fill=PANEL, outline=BORDER, width=2
         )
-        draw.text((left + 28, summary_top + 26), title, font=_font(23, True), fill=ACCENT, anchor="la")
+        _paste_icon(image, title_icon, 22, ACCENT, left + 28, summary_top + 20)
+        draw.text((left + 58, summary_top + 26), title, font=_font(23, True), fill=ACCENT, anchor="la")
         if task:
             title_font = _font(31, True)
             title_line = _fit(draw, task.title, title_font, card_width - 56)
@@ -257,7 +281,8 @@ def render_today(blocks: list[Task], progress: dict[int, Progress], at: datetime
             draw.text((left + 28, summary_top + 78), "Tidak ada blok aktif" if index == 0 else "Belum ada jadwal", font=_font(27, True), fill=SOFT, anchor="la")
             draw.text((left + 28, summary_top + 122), "Waktu bebas." if index == 0 else "Tekan Tambah Jadwal.", font=_font(24), fill=MUTED, anchor="la")
 
-    draw.text((PADDING, 424), "GARIS WAKTU", font=_font(23, True), fill=MUTED, anchor="la")
+    _paste_icon(image, "layout-list", 24, MUTED, PADDING, 412)
+    draw.text((PADDING + 34, 424), "GARIS WAKTU", font=_font(23, True), fill=MUTED, anchor="la")
     count_label = f"{len(blocks)} blok"
     count_font = _font(22, True)
     _pill(
@@ -278,21 +303,23 @@ def render_today(blocks: list[Task], progress: dict[int, Progress], at: datetime
             _, start, end = item
             minutes = int((end - start).total_seconds() // 60)
             label = f"Kosong {start:%H:%M}–{end:%H:%M} · {engine.format_duration(minutes)}"
-            draw.ellipse((PADDING + 24, y + 14, PADDING + 38, y + 28), fill=(52, 211, 153))
-            draw.text((PADDING + 54, y + 21), label, font=_font(25), fill=MUTED, anchor="lm")
+            _paste_icon(image, "coffee", 24, (52, 211, 153), PADDING + 22, y + 9)
+            draw.text((PADDING + 58, y + 21), label, font=_font(25), fill=MUTED, anchor="lm")
             y += 54
             continue
         task = item[1]
         progress_row = progress[task.id]
         due = engine.due_dt(task, day)
         is_active = active is not None and task.id == active.id
-        style_label, style_bg, style_fg, bar_color = _status_for(task, progress_row, due, at, is_active)
+        style_label, style_bg, style_fg, style_icon, icon_color = _status_for(
+            task, progress_row, due, at, is_active
+        )
         fill = PANEL_ACTIVE if is_active else PANEL
         outline = (34, 211, 238) if is_active else BORDER
         draw.rounded_rectangle((PADDING, y, WIDTH - PADDING, y + 110), radius=26, fill=fill, outline=outline, width=2)
-        draw.rounded_rectangle((PADDING + 18, y + 22, PADDING + 27, y + 88), radius=4, fill=bar_color)
+        _paste_icon(image, style_icon, 36, icon_color, PADDING + 22, y + 37)
         draw.text(
-            (PADDING + 48, y + 55),
+            (PADDING + 72, y + 55),
             task.range_label,
             font=_font(31, True),
             fill=style_fg if progress_row.status else TEXT,
@@ -302,7 +329,7 @@ def render_today(blocks: list[Task], progress: dict[int, Progress], at: datetime
         pill_width = _text_width(draw, style_label, pill_font) + 36
         pill_x = WIDTH - PADDING - 22 - pill_width
         _pill(draw, pill_x, y + 55, style_label, pill_font, style_fg, style_bg, pad_x=18, pad_y=9)
-        title_x = PADDING + 48 + 242
+        title_x = PADDING + 72 + 242
         title_width = pill_x - title_x - 20
         title_font = _font(29, True if is_active else False)
         lines = _wrap(draw, task.title, title_font, max(80, title_width), max_lines=2)
@@ -315,12 +342,12 @@ def render_today(blocks: list[Task], progress: dict[int, Progress], at: datetime
     draw.rounded_rectangle((PADDING, footer_top, WIDTH - PADDING, footer_top + 104), radius=28, fill=PANEL, outline=BORDER, width=2)
     used = sum(engine.task_duration_minutes(task) for task in blocks)
     free = sum(int((end - start).total_seconds() // 60) for start, end in engine.free_gaps(blocks, day))
-    draw.ellipse((PADDING + 30, footer_top + 44, PADDING + 46, footer_top + 60), fill=ACCENT)
+    _paste_icon(image, "hourglass", 26, ACCENT, PADDING + 26, footer_top + 39)
     draw.text((PADDING + 62, footer_top + 52), f"Terpakai {engine.format_duration(used)}", font=_font(29, True), fill=TEXT, anchor="lm")
     free_label = f"Kosong {engine.format_duration(free)}"
     free_font = _font(29, True)
     free_x = WIDTH - PADDING - 30 - _text_width(draw, free_label, free_font)
-    draw.ellipse((free_x - 32, footer_top + 44, free_x - 16, footer_top + 60), fill=(52, 211, 153))
+    _paste_icon(image, "coffee", 26, (52, 211, 153), free_x - 40, footer_top + 39)
     draw.text((free_x, footer_top + 52), free_label, font=free_font, fill=TEXT, anchor="lm")
     return _png(image)
 
@@ -330,16 +357,19 @@ _ALERT_THEMES = {
         "top": (40, 28, 8),
         "bottom": (74, 47, 10),
         "accent": (251, 191, 36),
+        "icon": "bell",
     },
     "first": {
         "top": (18, 16, 44),
         "bottom": (40, 28, 88),
         "accent": (167, 139, 250),
+        "icon": "alarm-clock",
     },
     "repeat": {
         "top": (42, 12, 24),
         "bottom": (76, 20, 38),
         "accent": (251, 113, 133),
+        "icon": "repeat",
     },
 }
 
@@ -356,14 +386,26 @@ def render_alert(task: Task, at: datetime, kind: str) -> bytes:
     height = 780
     image = _canvas(height, theme["top"], theme["bottom"])
     draw = ImageDraw.Draw(image)
-    _brand_header(draw, at, accent)
+    _brand_header(image, draw, at, accent, theme["icon"])
+
+    badge_x = WIDTH - PADDING - 108
+    draw.rounded_rectangle(
+        (badge_x, 124, WIDTH - PADDING, 232),
+        radius=28,
+        fill=_mix(theme["bottom"], accent, 0.2),
+        outline=_mix(theme["bottom"], accent, 0.5),
+        width=2,
+    )
+    _paste_icon(image, theme["icon"], 60, accent, badge_x + 24, 148)
 
     if kind == "pre":
         remaining = engine.minutes_until(task, at)
         heading = f"{remaining} MENIT LAGI"
     else:
         heading = _HEADS[kind]
-    draw.text((PADDING, 142), heading, font=_font(70, True), fill=accent, anchor="la")
+    heading_font = _font(70, True)
+    heading = _fit(draw, heading, heading_font, badge_x - PADDING - 28)
+    draw.text((PADDING, 142), heading, font=heading_font, fill=accent, anchor="la")
     title_font = _font(58, True)
     title_lines = _wrap(draw, task.title, title_font, WIDTH - PADDING * 2, max_lines=2)
     title_y = 262
@@ -392,7 +434,8 @@ def render_alert(task: Task, at: datetime, kind: str) -> bytes:
         total = max(1, (finish - start).total_seconds())
         ratio = min(1.0, max(0.0, (at - start).total_seconds() / total))
         remaining = max(0, int((finish - max(at, start)).total_seconds() // 60))
-        draw.text((PADDING, bar_top - 8), f"Blok berjalan · sisa {engine.format_duration(remaining)}", font=_font(23, True), fill=SOFT, anchor="lm")
+        _paste_icon(image, "timer", 22, SOFT, PADDING, bar_top - 19)
+        draw.text((PADDING + 30, bar_top - 8), f"Blok berjalan · sisa {engine.format_duration(remaining)}", font=_font(23, True), fill=SOFT, anchor="lm")
         draw.rounded_rectangle((PADDING, bar_top + 18, WIDTH - PADDING, bar_top + 36), radius=9, fill=_mix(theme["bottom"], accent, 0.22))
         if ratio > 0:
             draw.rounded_rectangle(
@@ -412,7 +455,8 @@ def render_welcome() -> bytes:
     height = 1040
     image = _canvas(height, INK, INK_BOTTOM)
     draw = ImageDraw.Draw(image)
-    draw.text((PADDING, 70), "SCHEDULE TASK", font=_font(28, True), fill=ACCENT, anchor="la")
+    _paste_icon(image, "sparkles", 34, ACCENT, PADDING, 52)
+    draw.text((PADDING + 46, 70), "SCHEDULE TASK", font=_font(28, True), fill=ACCENT, anchor="la")
     draw.text((PADDING, 136), "Atur harimu,", font=_font(80, True), fill=TEXT, anchor="la")
     draw.text((PADDING, 230), "satu blok demi", font=_font(80, True), fill=TEXT, anchor="la")
     draw.text((PADDING, 324), "satu blok.", font=_font(80, True), fill=ACCENT, anchor="la")
@@ -428,16 +472,23 @@ def render_welcome() -> bytes:
     )
 
     features = (
-        ("Blok waktu per jam", "Isi jam mulai dan selesai, bot menjaga ritmenya.", ACCENT),
-        ("Pengingat aktif", "Diulang tiap 5 menit sampai kamu tekan Selesai.", CYAN),
-        ("Garis waktu harian", "Lihat blok aktif, berikutnya, dan waktu kosong.", GREEN),
+        ("Blok waktu per jam", "Isi jam mulai dan selesai, bot menjaga ritmenya.", ACCENT, "calendar-clock"),
+        ("Pengingat aktif", "Diulang tiap 5 menit sampai kamu tekan Selesai.", CYAN, "bell-ring"),
+        ("Garis waktu harian", "Lihat blok aktif, berikutnya, dan waktu kosong.", GREEN, "layout-list"),
     )
     y = 566
-    for title, subtitle, color in features:
+    for title, subtitle, color, feature_icon in features:
         draw.rounded_rectangle((PADDING, y, WIDTH - PADDING, y + 108), radius=26, fill=PANEL, outline=BORDER, width=2)
-        draw.ellipse((PADDING + 34, y + 42, PADDING + 58, y + 66), fill=color)
-        draw.text((PADDING + 80, y + 34), title, font=_font(31, True), fill=TEXT, anchor="lm")
-        draw.text((PADDING + 80, y + 74), subtitle, font=_font(24), fill=MUTED, anchor="lm")
+        draw.rounded_rectangle(
+            (PADDING + 26, y + 22, PADDING + 90, y + 86),
+            radius=18,
+            fill=_mix(PANEL, color, 0.22),
+            outline=_mix(BORDER, color, 0.5),
+            width=2,
+        )
+        _paste_icon(image, feature_icon, 36, color, PADDING + 40, y + 36)
+        draw.text((PADDING + 112, y + 34), title, font=_font(31, True), fill=TEXT, anchor="lm")
+        draw.text((PADDING + 112, y + 74), subtitle, font=_font(24), fill=MUTED, anchor="lm")
         y += 124
 
     draw.text((PADDING, height - 46), "Mulai dari tombol di bawah ini.", font=_font(25), fill=MUTED, anchor="lm")

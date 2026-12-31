@@ -133,15 +133,18 @@ menulis ke tanggal yang benar.
 
 ## Kartu Visual
 
-`cards.py` menggambar tiga kartu PNG dengan Pillow dan font DejaVu Sans:
+`cards.py` menggambar tiga kartu PNG dengan Pillow dan font DejaVu Sans.
+Ikon diambil dari `schedule_task/assets/icons/*.svg` (Lucide, lisensi ISC) dan
+dirender oleh `icons.py` memakai CairoSVG, lalu di-cache per nama, ukuran, dan
+warna. Tiga kartu yang digambar:
 
-- `render_welcome()`: banner `/start`.
+- `render_welcome()`: banner `/start` dengan badge ikon per fitur.
 - `render_today(blocks, progress, at)`: garis waktu, dua panel ringkasan
   (Sekarang dan Berikutnya), blok berwarna sesuai status, celah kosong, dan
   footer total waktu.
-- `render_alert(task, at, kind)`: pengingat dengan tema warna berbeda untuk
-  `pre` (kuning), `first` (ungu), dan `repeat` (merah muda), plus bilah
-  progres blok berjalan.
+- `render_alert(task, at, kind)`: pengingat dengan tema warna dan ikon berbeda
+  untuk `pre` (kuning, lonceng), `first` (ungu, alarm), dan `repeat` (merah
+  muda, panah ulang), plus bilah progres blok berjalan.
 
 Semua fungsi mengembalikan bytes PNG, sehingga mudah diuji dan dipakai ulang.
 Telegram menerima kartu lewat `send_photo`:
@@ -203,7 +206,8 @@ Contoh menambah kolom prioritas:
 2. Tambah kolom di `SCHEMA` dan query `db.py`, termasuk migrasi ringan bila
    database lama perlu dipertahankan (`ALTER TABLE` dicek lewat
    `PRAGMA table_info`).
-3. Tambah aturan di `engine.py` jika mempengaruhi penjadwalan.
+3. Tambah aturan di `engine.py` jika mempengaruhi penjadwalan. Ikon baru
+   diletakkan di `schedule_task/assets/icons/` dengan nama file Lucide.
 4. Tampilkan di `views.py` atau `cards.py`, tombol di `keyboards.py` beserta
    kontrak callback.
 5. Tangani di `handlers.py`.

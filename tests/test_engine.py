@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from PIL import Image
 from telebot import types
 
-from schedule_task import cards, engine, keyboards, views
+from schedule_task import cards, engine, icons, keyboards, views
 from schedule_task.db import Database
 from schedule_task.handlers import Handlers
 from schedule_task.models import Progress, Task, TaskDraft
@@ -175,6 +175,16 @@ class CardRenderingTests(unittest.TestCase):
         self.assertEqual(image.width, cards.WIDTH)
         self.assertGreaterEqual(image.height, min_height)
         self.assertLess(image.size[1], 2200)
+
+    def test_all_bundled_icons_render(self):
+        names = icons.available()
+        self.assertIn("sparkles", names)
+        for name in names:
+            with self.subTest(icon=name):
+                glyph = icons.icon(name, 24, (255, 255, 255))
+                self.assertEqual(glyph.size, (24, 24))
+                self.assertEqual(glyph.mode, "RGBA")
+        self.assertTrue((icons.ICON_DIR / "LICENSE").exists())
 
     def test_welcome_card(self):
         self.assert_png(cards.render_welcome(), 800)
