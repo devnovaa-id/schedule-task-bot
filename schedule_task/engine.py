@@ -17,6 +17,9 @@ from .models import ALL_DAYS, DAY_NAMES, Task, TaskDraft, Progress
 TZ = ZoneInfo("Asia/Jakarta")
 DEFAULT_PRE_MINUTES = 10
 REPEAT_MINUTES = 5
+# Pra-alert only fires in this short window right after its exact time.
+# Anything later means the moment was missed and must not be announced late.
+PRE_ALERT_WINDOW = timedelta(seconds=60)
 
 _ADD_PATTERN = re.compile(
     r"^(?:(\d{4}-\d{2}-\d{2})\s+)?"  # optional one-off date
@@ -40,7 +43,7 @@ def parse_clock(text: str) -> str:
     return f"{hour:02d}:{minute:02d}"
 
 
-def parse_task_input(text: str) -> TaskDraft | None:
+def parse_task_input(text: str, today: date | None = None) -> TaskDraft | None:
     """Parse quick-add input.
 
     Accepted forms::
@@ -48,6 +51,9 @@ def parse_task_input(text: str) -> TaskDraft | None:
         07:00 Ngaji
         08:00-10:00 Kuliah
         2026-12-31 09:00-11:00 UTS Rekayasa
+
+    Recurring drafts default to the weekday of ``today`` (or the current
+    timezone date), not to every day.
 
     Returns ``None`` when the text does not match any accepted form.
     """
@@ -71,12 +77,13 @@ def parse_task_input(text: str) -> TaskDraft | None:
     title = title.strip()[:80]
     if not title:
         return None
+    reference = today or now().date()
     return TaskDraft(
         title=title,
         time=start,
         end_time=end,
         date=day,
-        days=ALL_DAYS,
+        days=1 << reference.weekday(),
         pre_min=DEFAULT_PRE_MINUTES,
     )
 
@@ -150,11 +157,19 @@ def plan_alert(task: Task, progress: Progress, at: datetime) -> Literal["pre", "
         return None
     due = due_dt(task, at.date())
     pre = task.pre_min or 0
-    if pre and not progress.pre_sent and due - timedelta(minutes=pre) <= at < due:
-        return "pre"
+    if pre and not progress.pre_sent:
+        pre_time = due - timedelta(minutes=pre)
+        if pre_time <= at < min(due, pre_time + PRE_ALERT_WINDOW):
+            return "pre"
     if at >= next_alert_time(task, progress, at.date()):
         return "alert"
     return None
+
+
+def minutes_until(task: Task | TaskDraft, at: datetime) -> int:
+    """Whole minutes until the task starts, rounded to the nearest minute."""
+    remaining = (due_dt(task, at.date()) - at).total_seconds()
+    return max(1, round(remaining / 60))
 
 
 def day_blocks(tasks: Iterable[Task], day: date) -> list[Task]:

@@ -52,9 +52,12 @@ Aturan ketergantungan:
 
 1. `/add 08:00-10:00 Kuliah` atau teks wizard masuk ke `engine.parse_task_input`.
 2. Hasilnya `TaskDraft` disimpan sementara di `Handlers.pending[chat_id]`.
-3. `engine.find_overlaps` membandingkan draft dengan jadwal aktif milik chat,
-   bentrok ditampilkan di kartu konfirmasi.
+3. `engine.parse_task_input` mengisi hari default dengan hari ini saja
+   (`1 << today.weekday()`). `engine.find_overlaps` membandingkan draft dengan
+   jadwal aktif milik chat, bentrok ditampilkan di kartu konfirmasi.
 4. Tombol hari dan pra-alert mengubah draft lalu mengedit pesan yang sama.
+   Tombol Tiap hari dan Senin-Jumat mengubah mask hari lewat callback
+   `wpreset`.
 5. Tombol Simpan memanggil `db.add_task`. Jika jadwal berlaku hari ini dan
    jamnya sudah lewat, `db.update_progress` menandai `expired` untuk hari ini
    supaya tidak ada alert basi.
@@ -69,12 +72,14 @@ Jika proses mati di tengah wizard, draf hilang dan pengguna tinggal mengulang
 
 ## Alur Pengingat
 
-`Scheduler.check_once(at)` jalan tiap 15 detik di thread daemon:
+`Scheduler.check_once(at)` jalan tiap 5 detik di thread daemon:
 
 1. Ambil semua task aktif (`db.active_tasks`).
 2. Untuk tiap task, ambil `Progress` hari ini.
 3. `engine.plan_alert(task, progress, at)` mengembalikan:
-   - `"pre"` saat `due - pre_min <= at < due` dan pra-alert belum dikirim,
+   - `"pre"` saat `pre_time <= at < min(due, pre_time + 60 detik)` dan
+     pra-alert belum dikirim. Jendela 60 detik mencegah pra-alert dikirim
+     terlambat saat jadwal baru ditambahkan mendekati jam mulai,
    - `"alert"` saat `at >= next_alert_time`,
    - `None` selain itu.
 4. `next_alert_time` adalah nilai terbesar dari jam mulai, `last_alert + 5

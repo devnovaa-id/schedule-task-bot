@@ -137,7 +137,8 @@ class Handlers:
             "<code>07:00 Ngaji</code>\n"
             "<code>08:00-10:00 Kuliah</code>\n"
             "<code>2026-12-31 09:00 UTS</code>\n\n"
-            "Ketik /batal untuk membatalkan.",
+            "Jadwal otomatis aktif di hari ini saja. Hari lain bisa dipilih "
+            "di layar konfirmasi. Ketik /batal untuk membatalkan.",
         )
 
     def on_text(self, message) -> None:

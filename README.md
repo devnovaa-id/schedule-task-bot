@@ -16,7 +16,9 @@ database, tanpa cron, satu proses saja.
 - **Garis waktu harian (`/today`).** Blok aktif sekarang, blok berikutnya,
   daftar kegiatan urut jam, celah kosong di antara blok, total waktu terpakai
   dan waktu kosong.
-- **Pra-alert 10 menit sebelum** kegiatan, bisa dimatikan per jadwal.
+- **Pra-alert 10 menit sebelum** kegiatan, tepat di jendela 10 menit dan bisa
+  dimatikan per jadwal. Jadwal yang ditambah setelah jendela itu lewat tidak
+  mendapat pra-alert basi, hanya alert utama di jam mulai.
 - **Alert ulang tiap 5 menit** sampai ditekan `Selesai` atau `Lewati`.
 - **Tunda 5 atau 15 menit** langsung dari pesan pengingat.
 - **Jadwal berulang** per hari dalam seminggu, atau **sekali jalan** dengan tanggal.
@@ -37,13 +39,17 @@ Contoh untuk blok `08:00-10:00 Kuliah` dengan pra-alert 10 menit:
 
 | Waktu | Kejadian |
 |-------|----------|
-| 07:50 | 🔔 Pra-alert "10 menit lagi" |
+| 07:50 | 🔔 Pra-alert "10 menit lagi", hanya dikirim di jendela 07:50–07:51 |
 | 08:00 | ⏰ Alert utama, tombol ✅ Selesai, ⏭️ Lewati, ⏰ 5 menit, ⏰ 15 menit |
 | 08:05 | 🔁 Alert ulang kalau belum dijawab |
 | 08:10, 08:15, ... | 🔁 Terus berulang tiap 5 menit sampai dijawab |
 | setelah ditunda | Alert berikutnya muncul saat waktu tunda habis |
 
 Jadwal yang ditambahkan setelah jamnya lewat tidak akan berbunyi di hari itu.
+Jadwal yang ditambahkan saat jendela pra-alert sudah lewat, misalnya pukul
+11:04 untuk kegiatan 11:05, tidak mendapat pra-alert. Bot langsung memberi
+alert utama pukul 11:05. Loop scheduler berjalan tiap 5 detik, jadi selisih
+kirim paling banyak sekitar 5 detik.
 
 ## Struktur Proyek
 
@@ -60,7 +66,7 @@ schedule-task-bot/
 │   ├── keyboards.py      semua keyboard dan format callback_data
 │   ├── views.py          teks caption, pesan, dan format HTML
 │   ├── handlers.py       handler perintah dan callback Telegram
-│   └── scheduler.py      loop pengingat tiap 15 detik
+│   └── scheduler.py      loop pengingat tiap 5 detik
 ├── tests/
 │   └── test_engine.py    unit test engine, view, alur bot, dan scheduler
 ├── docs/
@@ -151,8 +157,8 @@ WantedBy=multi-user.target
 |----------|--------|
 | `/start` atau `/menu` | Buka menu tombol |
 | `/today` | Garis waktu hari ini, blok aktif, berikutnya, sisa waktu |
-| `/add` | Tambah jadwal lewat wizard tombol |
-| `/add 07:00 Ngaji` | Tambah cepat, harian, pra-alert 10 menit |
+| `/add` | Tambah jadwal lewat wizard tombol, default hari ini |
+| `/add 07:00 Ngaji` | Tambah cepat, aktif di hari ini saja, pra-alert 10 menit |
 | `/add 08:00-10:00 Kuliah` | Tambah cepat dengan blok waktu |
 | `/add 2026-12-31 09:00-11:00 UTS` | Tambah cepat sekali jalan |
 | `/list` | Semua jadwal, tombol jeda dan hapus |
@@ -160,7 +166,9 @@ WantedBy=multi-user.target
 | `/help` | Bantuan singkat |
 
 Format jam menerima `H:MM` atau `HH:MM`, pemisah blok `-`. Judul kegiatan
-maksimal 80 karakter.
+maksimal 80 karakter. Jadwal berulang baru otomatis aktif di hari saat
+ditambahkan. Di layar konfirmasi tersedia tombol cepat Tiap hari dan
+Senin–Jumat, atau ketuk nama hari untuk memilih hari lain.
 
 Menu `/today` menampilkan kartu garis waktu berisi tombol ✅ dan ⏭️ untuk
 setiap kegiatan yang belum selesai, jadi status bisa diubah tanpa menunggu

@@ -1,7 +1,7 @@
 import io
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -42,13 +42,16 @@ def at(hour, minute):
 
 
 class ParseInputTests(unittest.TestCase):
-    def test_plain_time_is_daily_point_task(self):
-        draft = engine.parse_task_input("07:00 Ngaji")
+    def test_plain_time_defaults_to_today_weekday(self):
+        wednesday = date(2025, 1, 8)
+        draft = engine.parse_task_input("07:00 Ngaji", today=wednesday)
         self.assertEqual(draft.time, "07:00")
         self.assertIsNone(draft.end_time)
         self.assertEqual(draft.title, "Ngaji")
-        self.assertEqual(draft.days, 127)
+        self.assertEqual(draft.days, 1 << 2)
         self.assertEqual(draft.pre_min, 10)
+        monday = date(2025, 1, 6)
+        self.assertEqual(engine.parse_task_input("07:00 Ngaji", today=monday).days, 1 << 0)
 
     def test_time_range_block(self):
         draft = engine.parse_task_input("08:00-10:00 Kuliah")
@@ -78,6 +81,26 @@ class ParseInputTests(unittest.TestCase):
 class ReminderRuleTests(unittest.TestCase):
     def setUp(self):
         self.task = make_task()
+
+    def test_pre_alert_never_fires_late_when_task_added_near_start(self):
+        due = make_task(time="11:05", pre_min=10)
+        at_1104 = datetime(2025, 1, 8, 11, 4, tzinfo=engine.TZ)
+        due_1105 = datetime(2025, 1, 8, 11, 5, tzinfo=engine.TZ)
+        self.assertIsNone(engine.plan_alert(due, Progress(), at_1104))
+        self.assertEqual(engine.plan_alert(due, Progress(), due_1105), "alert")
+
+    def test_pre_alert_only_fires_inside_its_exact_window(self):
+        task = make_task(time="11:10", pre_min=10)
+        self.assertIsNone(engine.plan_alert(task, Progress(), datetime(2025, 1, 8, 10, 59, 59, tzinfo=engine.TZ)))
+        self.assertEqual(engine.plan_alert(task, Progress(), datetime(2025, 1, 8, 11, 0, 2, tzinfo=engine.TZ)), "pre")
+        self.assertIsNone(engine.plan_alert(task, Progress(), datetime(2025, 1, 8, 11, 3, 0, tzinfo=engine.TZ)))
+        self.assertIsNone(engine.plan_alert(task, Progress(), datetime(2025, 1, 8, 11, 9, 59, tzinfo=engine.TZ)))
+        self.assertEqual(engine.plan_alert(task, Progress(), datetime(2025, 1, 8, 11, 10, 0, tzinfo=engine.TZ)), "alert")
+
+    def test_remaining_minutes_are_accurate(self):
+        task = make_task(time="11:10", pre_min=10)
+        self.assertEqual(engine.minutes_until(task, datetime(2025, 1, 8, 11, 0, 2, tzinfo=engine.TZ)), 10)
+        self.assertEqual(engine.minutes_until(task, datetime(2025, 1, 8, 11, 8, 0, tzinfo=engine.TZ)), 2)
 
     def test_pre_alert_once_then_main_alert(self):
         self.assertIsNone(engine.plan_alert(self.task, Progress(), at(7, 49)))
@@ -173,9 +196,10 @@ class CardRenderingTests(unittest.TestCase):
 
     def test_alert_cards_all_kinds(self):
         task = make_task(title="Kuliah", time="08:00", end_time="10:00")
-        for kind, minutes in (("pre", 7), ("first", 8), ("repeat", 8)):
+        moments = {"pre": (7, 50), "first": (8, 0), "repeat": (8, 5)}
+        for kind, (hour, minute) in moments.items():
             with self.subTest(kind=kind):
-                self.assert_png(cards.render_alert(task, at(minutes, 0), kind), 700)
+                self.assert_png(cards.render_alert(task, at(hour, minute), kind), 700)
 
 
 class FakeBot:
@@ -248,6 +272,8 @@ class BotFlowTests(unittest.TestCase):
         self.handlers.cmd_add(message(self.chat_id, "/add 08:00-10:00 Kuliah"))
         self.assertIn(self.chat_id, self.handlers.pending)
         self.assertIn("08:00-10:00", self.fake.sent[-1][1])
+        self.assertIn("hanya hari ini", self.fake.sent[-1][1])
+        self.assertEqual(self.handlers.pending[self.chat_id].days, 1 << engine.now().weekday())
         self.handlers.on_callback(callback(self.chat_id, "wpreset:weekdays"))
         self.assertEqual(self.handlers.pending[self.chat_id].days, 0b0011111)
         self.handlers.on_callback(callback(self.chat_id, "wd:0"))
@@ -266,10 +292,10 @@ class BotFlowTests(unittest.TestCase):
 
     def test_save_requires_at_least_one_day(self):
         self.handlers.cmd_add(message(self.chat_id, "/add 07:00 Ngaji"))
-        for index in range(7):
-            self.handlers.on_callback(callback(self.chat_id, f"wd:{index}"))
+        self.handlers.on_callback(callback(self.chat_id, f"wd:{engine.now().weekday()}"))
         self.handlers.on_callback(callback(self.chat_id, "ws"))
         self.assertEqual(self.db.list_tasks(self.chat_id), [])
+        self.assertEqual(self.fake.answered[-1], "Pilih minimal satu hari.")
 
     def test_cancel_draft(self):
         self.handlers.cmd_add(message(self.chat_id, "/add 07:00 Ngaji"))
@@ -376,6 +402,14 @@ class SchedulerTests(unittest.TestCase):
         datas = [button.callback_data for row in self.fake.photos[2][3].keyboard for button in row]
         self.assertIn("ack:1:2025-01-08", datas)
         self.assertIn("snz:1:2025-01-08:15", datas)
+
+    def test_alert_at_1104_for_1105_task_skips_pre_alert(self):
+        self.db.add_task(1, "Mandi biar ganteng", "11:05", None, 127, None, 10)
+        self.assertEqual(self.scheduler.check_once(datetime(2025, 1, 8, 11, 4, tzinfo=engine.TZ)), 0)
+        self.assertEqual(self.fake.photos, [])
+        self.assertEqual(self.scheduler.check_once(datetime(2025, 1, 8, 11, 5, tzinfo=engine.TZ)), 1)
+        self.assertIn("Saatnya mulai", self.fake.photos[0][2])
+        self.assertNotIn("menit lagi", self.fake.photos[0][2])
 
     def test_send_failure_keeps_progress_for_retry(self):
         class FailingBot(FakeBot):

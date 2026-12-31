@@ -344,7 +344,6 @@ _ALERT_THEMES = {
 }
 
 _HEADS = {
-    "pre": "10 MENIT LAGI",
     "first": "WAKTUNYA MULAI",
     "repeat": "BELUM SELESAI?",
 }
@@ -359,7 +358,12 @@ def render_alert(task: Task, at: datetime, kind: str) -> bytes:
     draw = ImageDraw.Draw(image)
     _brand_header(draw, at, accent)
 
-    draw.text((PADDING, 142), _HEADS[kind], font=_font(70, True), fill=accent, anchor="la")
+    if kind == "pre":
+        remaining = engine.minutes_until(task, at)
+        heading = f"{remaining} MENIT LAGI"
+    else:
+        heading = _HEADS[kind]
+    draw.text((PADDING, 142), heading, font=_font(70, True), fill=accent, anchor="la")
     title_font = _font(58, True)
     title_lines = _wrap(draw, task.title, title_font, WIDTH - PADDING * 2, max_lines=2)
     title_y = 262
@@ -372,7 +376,7 @@ def render_alert(task: Task, at: datetime, kind: str) -> bytes:
     draw.line((PADDING, 512, WIDTH - PADDING, 512), fill=_mix(theme["top"], accent, 0.25), width=2)
 
     if kind == "pre":
-        message = f"Bersiap. Kegiatan dimulai {task.pre_min} menit lagi."
+        message = f"Bersiap. Kegiatan dimulai {engine.minutes_until(task, at)} menit lagi."
     elif kind == "first":
         message = "Sudah waktunya mulai. Tekan Selesai kalau beres, atau Tunda kalau perlu waktu."
     else:

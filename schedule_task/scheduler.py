@@ -17,7 +17,7 @@ from .db import Database
 
 logger = logging.getLogger(__name__)
 
-TICK_SECONDS = 15
+TICK_SECONDS = 5
 
 
 class Scheduler:

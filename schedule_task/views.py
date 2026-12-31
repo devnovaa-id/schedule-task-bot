@@ -33,7 +33,9 @@ HELP_TEXT = (
     "Contoh:\n"
     "<code>07:00 Ngaji</code>\n"
     "<code>08:00-10:00 Kuliah</code>\n"
-    "<code>2026-12-31 09:00-11:00 UTS</code>\n\n"
+    "<code>2026-12-31 09:00-11:00 UTS</code>\n"
+    "Jadwal baru otomatis aktif di hari ini saja. Tekan <b>Tiap hari</b> "
+    "atau pilih hari lain di layar konfirmasi kalau perlu.\n\n"
     "<b>2. Jawab pengingat</b>\n"
     "✅ Selesai · ⏭️ Lewati · ⏰ Tunda 5 atau 15 menit.\n"
     "Belum dijawab, bot mengingatkan lagi tiap 5 menit.\n\n"
@@ -77,7 +79,9 @@ def confirm_text(draft: TaskDraft, conflicts: list[Task]) -> str:
     if draft.date:
         lines.append(f"📅 Sekali jalan · {draft.date}")
     else:
-        lines.append(f"📅 {engine.days_label(draft)}")
+        only_today = draft.days == 1 << engine.now().weekday()
+        suffix = " · hanya hari ini" if only_today else ""
+        lines.append(f"📅 {engine.days_label(draft)}{suffix}")
         lines.append("<i>Ketuk nama hari untuk memilih atau melepas.</i>")
     lines.append(
         f"🔔 Diingatkan {draft.pre_min} menit sebelum" if draft.pre_min else "🔕 Tanpa pra-alert"
@@ -123,7 +127,8 @@ def list_view(db: Database, chat_id: int) -> tuple[str, types.InlineKeyboardMark
 def alert_caption(task: Task, at: datetime, kind: str) -> str:
     title = esc(task.title)
     if kind == "pre":
-        return f"🔔 <b>{task.pre_min} menit lagi</b> · <b>{title}</b>\n🕐 {task.range_label} WIB"
+        remaining = engine.minutes_until(task, at)
+        return f"🔔 <b>{remaining} menit lagi</b> · <b>{title}</b>\n🕐 {task.range_label} WIB"
     header = "⏰ <b>Saatnya mulai</b>" if kind == "first" else "🔁 <b>Belum selesai nih</b>"
     return f"{header} · <b>{title}</b>\n🕐 {task.range_label} WIB"
 
