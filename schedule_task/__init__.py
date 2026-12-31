@@ -1,3 +1,3 @@
 """Schedule Task: a Telegram reminder bot for dense daily schedules."""
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"

@@ -8,8 +8,10 @@ from types import SimpleNamespace
 from PIL import Image
 from telebot import types
 
-from schedule_task import cards, engine, icons, keyboards, views
+from schedule_task import cards, db as db_module, engine, icons, keyboards, security, views
 from schedule_task.db import Database
+
+TEST_KEY = "unit-test-key-0123456789abcdef"
 from schedule_task.handlers import Handlers
 from schedule_task.models import Progress, Task, TaskDraft
 from schedule_task.scheduler import Scheduler
@@ -212,6 +214,76 @@ class CardRenderingTests(unittest.TestCase):
                 self.assert_png(cards.render_alert(task, at(hour, minute), kind), 700)
 
 
+class EncryptionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "secure.db"
+
+    def test_database_file_is_not_plaintext_sqlite(self):
+        db = Database(self.path, TEST_KEY)
+        db.init_schema()
+        db.add_task(1, "Kuliah Rahasia", "08:00", "10:00", 127, None, 10)
+        header = self.path.read_bytes()[:16]
+        self.assertNotEqual(header, b"SQLite format 3\x00")
+        self.assertNotIn(b"Kuliah Rahasia", self.path.read_bytes())
+        with self.assertRaises(Exception):
+            plain = __import__("sqlite3").connect(str(self.path))
+            plain.execute("SELECT name FROM sqlite_master").fetchall()
+        self.assertEqual(db.list_tasks(1)[0].title, "Kuliah Rahasia")
+
+    def test_wrong_key_is_rejected(self):
+        db = Database(self.path, TEST_KEY)
+        db.init_schema()
+        wrong = Database(self.path, "wrong-key-0123456789abcdefghijklmnop")
+        with self.assertRaises(Exception):
+            wrong.list_tasks(1)
+        with self.assertRaises(RuntimeError):
+            wrong.init_schema()
+
+    def test_legacy_plaintext_database_is_migrated(self):
+        plain = __import__("sqlite3").connect(str(self.path))
+        plain.executescript(db_module.SCHEMA)
+        plain.execute(
+            "INSERT INTO tasks(chat_id, title, time, end_time, days, date, pre_min, created_at) VALUES (7, 'Lama', '07:00', NULL, 127, NULL, 10, '2025-01-01')"
+        )
+        plain.execute("INSERT INTO progress(task_id, date, pre_sent, status) VALUES (1, '2025-01-08', 1, 'done')")
+        plain.commit()
+        plain.close()
+        self.assertEqual(self.path.read_bytes()[:16], b"SQLite format 3\x00")
+        db = Database(self.path, TEST_KEY)
+        db.init_schema()
+        self.assertNotEqual(self.path.read_bytes()[:16], b"SQLite format 3\x00")
+        self.assertEqual(db.list_tasks(7)[0].title, "Lama")
+        self.assertEqual(db.get_progress(1, date(2025, 1, 8)).status, "done")
+        self.assertFalse(self.path.with_name(self.path.name + ".enc").exists())
+
+    def test_key_generator_and_validator(self):
+        key = security.generate_key()
+        self.assertGreaterEqual(len(key), security.MIN_KEY_LENGTH)
+        self.assertNotEqual(key, security.generate_key())
+        self.assertEqual(security.validate_key(f"  {key}  "), key)
+        with self.assertRaises(ValueError):
+            security.validate_key("pendek")
+        with self.assertRaises(ValueError):
+            Database(self.path, "")
+
+    def test_rekey_rotates_database_key(self):
+        db = Database(self.path, TEST_KEY)
+        db.init_schema()
+        db.add_task(1, "Rahasia", "08:00", None, 1 << 2, None, 10)
+        new_key = security.generate_key()
+        db.rekey(new_key)
+        with self.assertRaises(Exception):
+            Database(self.path, TEST_KEY).list_tasks(1)
+        self.assertEqual(Database(self.path, new_key).list_tasks(1)[0].title, "Rahasia")
+
+    def test_database_file_permissions(self):
+        db = Database(self.path, TEST_KEY)
+        db.init_schema()
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+
 class FakeBot:
     def __init__(self):
         self.sent = []
@@ -262,7 +334,7 @@ class BotFlowTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.db = Database(Path(self.tmp.name) / "bot.db")
+        self.db = Database(Path(self.tmp.name) / "bot.db", TEST_KEY)
         self.db.init_schema()
         self.fake = FakeBot()
         self.handlers = Handlers(self.fake, self.db)
@@ -391,7 +463,7 @@ class SchedulerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.db = Database(Path(self.tmp.name) / "sched.db")
+        self.db = Database(Path(self.tmp.name) / "sched.db", TEST_KEY)
         self.db.init_schema()
         self.fake = FakeBot()
         self.scheduler = Scheduler(self.fake, self.db)

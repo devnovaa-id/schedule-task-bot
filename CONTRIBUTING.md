@@ -27,8 +27,10 @@ sebagai pull request.
    `docs/contoh-systemd`.
 2. Pasang dependensi: `python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt`.
 3. Ubah kode dan tambah tes bila perilakunya berubah.
-4. Jalankan seluruh tes: `python -m unittest discover -s tests -v`.
-5. Pastikan tidak ada token, file `.env`, atau file database yang ikut ter-commit.
+4. Jalankan seluruh tes: `python -m unittest discover -s tests -v`. Tes tidak
+   butuh token atau jaringan, termasuk tes enkripsi database.
+5. Pastikan tidak ada token, `DB_KEY`, file `.env`, atau file database yang
+   ikut ter-commit.
 6. Tulis judul dan deskripsi singkat tentang apa yang berubah dan mengapa.
 7. Kirim pull request ke branch `main`.
 
@@ -51,6 +53,12 @@ sebagai pull request.
 Tes memakai `unittest` bawaan. Tidak ada jaringan dan tidak ada token yang
 dibutuhkan. Tes baru harus memverifikasi perilaku yang terlihat pengguna atau
 hasil fungsi murni, bukan detail implementasi.
+
+## Keamanan
+
+Jangan membuka issue publik untuk celah keamanan. Laporkan lewat jalur
+pribadi ke pemelihara repositori dan sertakan langkah reproduksi. Baca
+[docs/SECURITY.md](docs/SECURITY.md) untuk model ancaman dan prosedur rotasi.
 
 ## Lisensi Kontribusi
 

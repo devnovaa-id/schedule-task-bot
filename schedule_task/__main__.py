@@ -27,7 +27,7 @@ COMMANDS = (
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = load_settings()
-    db = Database(settings.db_path)
+    db = Database(settings.db_path, settings.db_key)
     db.init_schema()
 
     bot = telebot.TeleBot(settings.token, parse_mode="HTML")

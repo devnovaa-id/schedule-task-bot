@@ -1,15 +1,39 @@
 # Schedule Task
 
+[![CI](https://github.com/devnovaa-id/schedule-task-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/devnovaa-id/schedule-task-bot/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org)
+[![Database](https://img.shields.io/badge/database-SQLCipher%20AES--256-0f172a.svg)](docs/SECURITY.md)
+
+![Schedule Task](docs/assets/banner.png)
+
 Bot Telegram pengingat kegiatan harian untuk jadwal padat. Setiap kegiatan
 adalah blok waktu (`08:00-10:00 Kuliah`), bot mengingatkan sebelum blok dimulai,
 mengulang sampai ditekan selesai, dan menampilkan sisa waktu kosong per hari.
-Tampilan memakai kartu gambar yang digambar dengan Pillow dan menu tombol
-bawah yang selalu terlihat.
+Tampilan memakai kartu gambar Pillow dengan ikon Lucide dan menu tombol bawah
+yang selalu terlihat.
 
 Dibangun dengan Python 3.10+, [pyTelegramBotAPI](https://github.com/eternnoir/pyTelegramBotAPI),
-[Pillow](https://python-pillow.org), dan [CairoSVG](https://cairosvg.org) untuk
-merender ikon [Lucide](https://lucide.dev) di kartu. Data disimpan di SQLite.
-Tanpa server database, tanpa cron, satu proses saja.
+[Pillow](https://python-pillow.org), [CairoSVG](https://cairosvg.org), dan
+[SQLCipher](https://www.zetetic.net/sqlcipher/). Satu proses, tanpa server
+database, tanpa cron.
+
+## Daftar Isi
+
+- [Fitur](#fitur)
+- [Arsitektur Singkat](#arsitektur-singkat)
+- [Cara Kerja Pengingat](#cara-kerja-pengingat)
+- [Keamanan](#keamanan)
+- [Struktur Proyek](#struktur-proyek)
+- [Instalasi](#instalasi)
+- [Konfigurasi](#konfigurasi)
+- [Menjalankan](#menjalankan)
+- [Perintah dan Format Input](#perintah-dan-format-input)
+- [Data](#data)
+- [Tes](#tes)
+- [Dokumentasi Lain](#dokumentasi-lain)
+- [Kontribusi](#kontribusi)
+- [Lisensi](#lisensi)
 
 ## Fitur
 
@@ -17,22 +41,50 @@ Tanpa server database, tanpa cron, satu proses saja.
 - **Garis waktu harian (`/today`).** Blok aktif sekarang, blok berikutnya,
   daftar kegiatan urut jam, celah kosong di antara blok, total waktu terpakai
   dan waktu kosong.
-- **Pra-alert 10 menit sebelum** kegiatan, tepat di jendela 10 menit dan bisa
-  dimatikan per jadwal. Jadwal yang ditambah setelah jendela itu lewat tidak
-  mendapat pra-alert basi, hanya alert utama di jam mulai.
+- **Pra-alert 10 menit sebelum** kegiatan, hanya di jendela waktu yang tepat.
+  Jadwal yang ditambah setelah jendela itu lewat tidak mendapat pra-alert basi.
 - **Alert ulang tiap 5 menit** sampai ditekan `Selesai` atau `Lewati`.
 - **Tunda 5 atau 15 menit** langsung dari pesan pengingat.
-- **Jadwal berulang** per hari dalam seminggu, atau **sekali jalan** dengan tanggal.
+- **Jadwal berulang** per hari dalam seminggu, atau **sekali jalan** dengan
+  tanggal. Jadwal baru default ke hari ini saja, dengan tombol cepat Tiap hari
+  dan Senin-Jumat.
 - **Deteksi bentrok** saat menambah jadwal yang tumpang tindih.
-- **Kelola jadwal** lewat tombol: jeda, aktifkan lagi, hapus.
-- **Kartu visual (Pillow).** Kartu sambutan, garis waktu harian, dan pengingat
-digambar sebagai PNG dengan ikon Lucide, bukan tumpukan teks dan emoji.
-- **Menu bawah permanen.** Empat tombol besar selalu ada: Hari Ini, Tambah
-Jadwal, Semua Jadwal, Bantuan.
-- **Kontrol satu ketuk.** Tombol jawaban memakai kata lengkap: Selesai, Lewati,
-Tunda 5 menit, Tunda 15 menit. Wizard punya tombol cepat Tiap hari dan
-Senin-Jumat.
-- **Tahan restart.** Jadwal dan status hari ini ada di SQLite, bukan di memori.
+- **Kartu visual.** Kartu sambutan, garis waktu, dan pengingat digambar Pillow
+  dengan ikon Lucide. Tombol jawaban memakai kata lengkap.
+- **Menu bawah permanen.** Empat tombol besar selalu tersedia: Hari Ini,
+  Tambah Jadwal, Semua Jadwal, Bantuan.
+- **Enkripsi database.** File SQLite dienkripsi penuh dengan SQLCipher AES-256.
+- **Tahan restart.** Jadwal dan status hari ini ada di database terenkripsi.
+
+## Arsitektur Singkat
+
+```mermaid
+flowchart LR
+    User([Pengguna Telegram]) <-->|long polling| TG[Telegram Bot API]
+
+    subgraph Bot["schedule_task (satu proses Python)"]
+        direction TB
+        H[handlers.py<br/>perintah dan tombol]
+        S[scheduler.py<br/>loop tiap 5 detik]
+        E[engine.py<br/>aturan murni]
+        V[views.py + keyboards.py]
+        C[cards.py + icons.py<br/>kartu PNG]
+        DB[(SQLCipher<br/>schedules.db)]
+    end
+
+    TG <--> H
+    TG <--> S
+    H --> E
+    H --> DB
+    H --> V
+    V --> C
+    S --> E
+    S --> DB
+    S --> C
+    E -. aturan yang sama .-> H
+```
+
+Penjelasan lengkap ada di [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Cara Kerja Pengingat
 
@@ -40,42 +92,60 @@ Contoh untuk blok `08:00-10:00 Kuliah` dengan pra-alert 10 menit:
 
 | Waktu | Kejadian |
 |-------|----------|
-| 07:50 | 🔔 Pra-alert "10 menit lagi", hanya dikirim di jendela 07:50–07:51 |
-| 08:00 | ⏰ Alert utama, tombol ✅ Selesai, ⏭️ Lewati, ⏰ 5 menit, ⏰ 15 menit |
-| 08:05 | 🔁 Alert ulang kalau belum dijawab |
-| 08:10, 08:15, ... | 🔁 Terus berulang tiap 5 menit sampai dijawab |
+| 07:50 | Pra-alert "10 menit lagi", hanya dikirim di jendela 07:50–07:51 |
+| 08:00 | Alert utama, tombol Selesai, Lewati, Tunda 5 menit, Tunda 15 menit |
+| 08:05 | Alert ulang kalau belum dijawab |
+| 08:10, 08:15, ... | Terus berulang tiap 5 menit sampai dijawab |
 | setelah ditunda | Alert berikutnya muncul saat waktu tunda habis |
 
-Jadwal yang ditambahkan setelah jamnya lewat tidak akan berbunyi di hari itu.
+Jadwal yang ditambahkan setelah jamnya lewat tidak berbunyi di hari itu.
 Jadwal yang ditambahkan saat jendela pra-alert sudah lewat, misalnya pukul
-11:04 untuk kegiatan 11:05, tidak mendapat pra-alert. Bot langsung memberi
-alert utama pukul 11:05. Loop scheduler berjalan tiap 5 detik, jadi selisih
-kirim paling banyak sekitar 5 detik.
+11:04 untuk kegiatan 11:05, tidak mendapat pra-alert. Alert utama muncul pukul
+11:05. Loop scheduler berjalan tiap 5 detik, jadi selisih kirim paling banyak
+sekitar 5 detik.
+
+## Keamanan
+
+- Database dienkripsi at-rest dengan **SQLCipher AES-256** memakai `DB_KEY`
+  dari `.env`. Kunci baru dibuat dengan `python -m schedule_task.security`.
+- Kunci diturunkan dengan PBKDF2-HMAC-SHA512 200.000 iterasi, lalu SQLCipher
+  memakai raw key 256-bit sehingga koneksi berulang tetap cepat.
+- File database dan `.env` diset permission `0600`.
+- Database plaintext lama otomatis dienkripsi saat start pertama kali.
+- Rotasi kunci tersedia lewat `python -m schedule_task.rekey`.
+- Transport ke Telegram memakai HTTPS resmi Bot API. Token tidak pernah
+  dicetak ke log.
+
+Detail ancaman, batasan, dan prosedur rotasi ada di
+[docs/SECURITY.md](docs/SECURITY.md).
 
 ## Struktur Proyek
 
-```
+```text
 schedule-task-bot/
 ├── schedule_task/
 │   ├── __init__.py       versi paket
 │   ├── __main__.py       entry point: python -m schedule_task
 │   ├── config.py         pemuatan .env dan Settings
-│   ├── models.py         dataclass Task, Progress, TaskDraft, konstanta
-│   ├── engine.py         aturan jadwal murni tanpa I/O dan tanpa Telegram
-│   ├── db.py             lapisan SQLite (Database)
-│   ├── cards.py          render kartu PNG dengan Pillow dan ikon Lucide
-│   ├── icons.py          loader ikon SVG Lucide dengan cache
-│   ├── assets/icons/     file SVG Lucide dan lisensi ISC
+│   ├── security.py       generator dan validasi DB_KEY
+│   ├── rekey.py          rotasi kunci database
+│   ├── models.py         dataclass Task, Progress, TaskDraft
+│   ├── engine.py         aturan jadwal murni tanpa I/O dan Telegram
+│   ├── db.py             SQLCipher: skema, query, migrasi, rekey
+│   ├── icons.py          render ikon SVG Lucide dengan cache
+│   ├── cards.py          render kartu PNG dengan Pillow
 │   ├── keyboards.py      semua keyboard dan format callback_data
-│   ├── views.py          teks caption, pesan, dan format HTML
+│   ├── views.py          caption, pesan, format HTML
 │   ├── handlers.py       handler perintah dan callback Telegram
-│   └── scheduler.py      loop pengingat tiap 5 detik
+│   ├── scheduler.py      loop pengingat tiap 5 detik
+│   └── assets/icons/     SVG Lucide dan lisensi ISC
 ├── tests/
-│   └── test_engine.py    unit test engine, view, alur bot, dan scheduler
+│   └── test_engine.py    tes engine, kartu, keamanan, alur bot, scheduler
 ├── docs/
-│   └── ARCHITECTURE.md   detail arsitektur dan panduan menambah fitur
-├── .github/workflows/
-│   └── ci.yml            jalankan tes di setiap push dan pull request
+│   ├── ARCHITECTURE.md   diagram dan detail modul
+│   ├── SECURITY.md       model ancaman dan enkripsi
+│   └── assets/banner.png
+├── .github/workflows/ci.yml
 ├── .env.example
 ├── CONTRIBUTING.md
 ├── LICENSE
@@ -83,22 +153,10 @@ schedule-task-bot/
 └── requirements.txt
 ```
 
-Pemisahan lapisan:
-
-- `models.py` hanya bentuk data.
-- `engine.py` hanya aturan dan perhitungan. Mudah dites dengan jam palsu.
-- `db.py` hanya baca tulis SQLite.
-- `icons.py` merender SVG Lucide menjadi gambar RGBA dan menyimpannya di cache.
-- `cards.py` hanya menggambar kartu PNG dari model, tanpa I/O.
-- `views.py` dan `keyboards.py` hanya tampilan.
-- `handlers.py` merangkai Telegram ke `db` dan `engine`.
-- `scheduler.py` mengirim pengingat tanpa peduli bagaimana jadwal dibuat.
-
-Detail lengkap ada di [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
 ## Instalasi
 
-Prasyarat: Python 3.10 atau lebih baru.
+Prasyarat: Python 3.10 atau lebih baru dan pustaka sistem Cairo
+(`libcairo2` di Debian/Ubuntu) untuk CairoSVG.
 
 ```bash
 git clone https://github.com/devnovaa-id/schedule-task-bot.git
@@ -110,18 +168,22 @@ pip install -r requirements.txt
 
 ## Konfigurasi
 
-Salin contoh konfigurasi lalu isi token dari [@BotFather](https://t.me/BotFather):
+Salin contoh konfigurasi lalu isi token dari
+[@BotFather](https://t.me/BotFather) dan kunci database:
 
 ```bash
 cp .env.example .env
+python -m schedule_task.security   # cetak DB_KEY acak
+chmod 600 .env
 ```
 
 | Variabel | Wajib | Default | Keterangan |
 |----------|-------|---------|------------|
 | `BOT_TOKEN` | ya | - | Token bot Telegram |
-| `DB_PATH` | tidak | `./schedules.db` | Lokasi file SQLite |
+| `DB_KEY` | ya | - | Kunci enkripsi database, minimal 32 karakter |
+| `DB_PATH` | tidak | `./schedules.db` | Lokasi file SQLCipher |
 
-`.env` sudah masuk `.gitignore`. Jangan pernah commit token.
+`.env` sudah masuk `.gitignore`. Jangan pernah commit token atau `DB_KEY`.
 
 ## Menjalankan
 
@@ -155,11 +217,11 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-## Perintah
+## Perintah dan Format Input
 
 | Perintah | Fungsi |
 |----------|--------|
-| `/start` atau `/menu` | Buka menu tombol |
+| `/start` atau `/menu` | Buka kartu sambutan dan menu bawah |
 | `/today` | Garis waktu hari ini, blok aktif, berikutnya, sisa waktu |
 | `/add` | Tambah jadwal lewat wizard tombol, default hari ini |
 | `/add 07:00 Ngaji` | Tambah cepat, aktif di hari ini saja, pra-alert 10 menit |
@@ -174,22 +236,19 @@ maksimal 80 karakter. Jadwal berulang baru otomatis aktif di hari saat
 ditambahkan. Di layar konfirmasi tersedia tombol cepat Tiap hari dan
 Senin–Jumat, atau ketuk nama hari untuk memilih hari lain.
 
-Menu `/today` menampilkan kartu garis waktu berisi tombol ✅ dan ⏭️ untuk
-setiap kegiatan yang belum selesai, jadi status bisa diubah tanpa menunggu
-pengingat muncul. Tombol 🔄 Segarkan menggambar ulang kartu dengan waktu
-terbaru.
+Tombol di bawah kartu `/today` bisa menandai selesai atau melewati blok.
+Tombol Segarkan menggambar ulang kartu dengan waktu terbaru.
 
 ## Data
 
-Dua tabel di SQLite:
+Dua tabel di database terenkripsi:
 
 - `tasks`: satu baris per jadwal (`title`, `time`, `end_time`, `days` bitmask
   Senin sampai Minggu, `date` untuk sekali jalan, `pre_min`, `active`).
 - `progress`: status per tugas per tanggal (`pre_sent`, `status` berisi
-  `done`/`skipped`/`expired`, `snooze_until`, `last_alert`). Baris progress
-  membuat status otomatis bersih di hari berikutnya.
+  `done`/`skipped`/`expired`, `snooze_until`, `last_alert`).
 
-Skema lengkap dan detail kolom ada di `schedule_task/db.py` dan
+Diagram relasi dan detail kolom ada di
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Tes
@@ -198,9 +257,17 @@ Skema lengkap dan detail kolom ada di `schedule_task/db.py` dan
 venv/bin/python -m unittest discover -s tests -v
 ```
 
-Tes tidak membutuhkan token Telegram. Bot Telegram diganti objek palsu, jadi
-alur wizard, tombol, scheduler, pengiriman ulang, dan render kartu PNG bisa
-diuji offline.
+Tes tidak membutuhkan token Telegram atau jaringan. Bot diganti objek palsu,
+sehingga alur wizard, tombol, scheduler, render kartu PNG, enkripsi database,
+migrasi plaintext, dan rotasi kunci diuji offline.
+
+## Dokumentasi Lain
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): diagram arsitektur, alur data,
+  kontrak callback, model data, panduan menambah fitur.
+- [docs/SECURITY.md](docs/SECURITY.md): enkripsi, model ancaman, rotasi kunci,
+  dan prosedur insiden.
+- [CONTRIBUTING.md](CONTRIBUTING.md): alur kontribusi, gaya kode, dan tes.
 
 ## Kontribusi
 

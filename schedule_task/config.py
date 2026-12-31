@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .security import validate_key
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB_NAME = "schedules.db"
 
@@ -14,6 +16,7 @@ DEFAULT_DB_NAME = "schedules.db"
 class Settings:
     token: str
     db_path: Path
+    db_key: str
 
 
 def load_env(path: Path = BASE_DIR / ".env") -> None:
@@ -33,5 +36,13 @@ def load_settings(env_file: Path = BASE_DIR / ".env") -> Settings:
     token = os.environ.get("BOT_TOKEN", "").strip()
     if not token:
         raise SystemExit("BOT_TOKEN belum diisi. Salin .env.example ke .env lalu isi token dari @BotFather.")
+    raw_key = os.environ.get("DB_KEY", "")
+    try:
+        db_key = validate_key(raw_key)
+    except ValueError as error:
+        raise SystemExit(
+            "DB_KEY belum diisi atau terlalu pendek. Buat dengan: "
+            "python -m schedule_task.security lalu simpan di .env"
+        ) from error
     db_path = Path(os.environ.get("DB_PATH", BASE_DIR / DEFAULT_DB_NAME))
-    return Settings(token=token, db_path=db_path)
+    return Settings(token=token, db_path=db_path, db_key=db_key)
