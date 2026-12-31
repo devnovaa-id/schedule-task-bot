@@ -1,6 +1,5 @@
 # Schedule Task
 
-[![CI](https://github.com/devnovaa-id/schedule-task-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/devnovaa-id/schedule-task-bot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org)
 [![Database](https://img.shields.io/badge/database-SQLCipher%20AES--256-0f172a.svg)](docs/SECURITY.md)
@@ -145,7 +144,8 @@ schedule-task-bot/
 │   ├── ARCHITECTURE.md   diagram dan detail modul
 │   ├── SECURITY.md       model ancaman dan enkripsi
 │   └── assets/banner.png
-├── .github/workflows/ci.yml
+├── ecosystem.config.cjs  konfigurasi PM2
+├── run.py                launcher untuk PM2
 ├── .env.example
 ├── CONTRIBUTING.md
 ├── LICENSE
@@ -199,23 +199,21 @@ Latar belakang dengan log:
 nohup venv/bin/python -m schedule_task >> bot.log 2>&1 &
 ```
 
-Contoh unit systemd (`/etc/systemd/system/schedule-task.service`):
+Dengan PM2 (`ecosystem.config.cjs` sudah disediakan, interpreter memakai
+`venv/bin/python` di folder proyek):
 
-```ini
-[Unit]
-Description=Schedule Task Telegram Bot
-After=network-online.target
-
-[Service]
-WorkingDirectory=/opt/schedule-task-bot
-EnvironmentFile=/opt/schedule-task-bot/.env
-ExecStart=/opt/schedule-task-bot/venv/bin/python -m schedule_task
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
+```bash
+npm install -g pm2        # sekali saja, kalau pm2 belum ada
+pm2 start ecosystem.config.cjs
+pm2 logs schedule-task    # lihat log
+pm2 restart schedule-task # setelah mengubah kode atau .env
+pm2 stop schedule-task
+pm2 save                  # simpan daftar proses
 ```
+
+PM2 membaca `.env` lewat kode aplikasi, bukan dari konfigurasi PM2, jadi
+token dan `DB_KEY` tetap di `.env` dengan mode `0600`. Restart otomatis aktif
+(`autorestart: true`, jeda 5 detik) dan log memakai timestamp.
 
 ## Perintah dan Format Input
 

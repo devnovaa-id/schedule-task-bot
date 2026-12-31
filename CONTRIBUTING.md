@@ -24,7 +24,7 @@ sebagai pull request.
 
 1. Fork repositori dan buat branch dari `main`, misalnya
    `feat/prioritas-tugas`, `fix/snooze-lintas-tengah-malam`, atau
-   `docs/contoh-systemd`.
+   `docs/panduan-pm2`.
 2. Pasang dependensi: `python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt`.
 3. Ubah kode dan tambah tes bila perilakunya berubah.
 4. Jalankan seluruh tes: `python -m unittest discover -s tests -v`. Tes tidak

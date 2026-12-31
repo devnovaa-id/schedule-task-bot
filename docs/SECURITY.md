@@ -94,8 +94,9 @@ Token lama langsung mati setelah `revoke`.
 ## Rekomendasi Operasional
 
 - Jalankan bot dengan user sistem khusus, bukan root.
-- Simpan `.env` di luar repositori dengan mode `0600`, atau pakai
-  `systemd` `LoadCredential` / secret manager.
+- Simpan `.env` di luar repositori dengan mode `0600`, atau pakai secret
+  manager. Konfigurasi PM2 di `ecosystem.config.cjs` tidak menyimpan token
+  atau `DB_KEY`; keduanya dibaca dari `.env` oleh aplikasi.
 - Backup `schedules.db` secara terpisah dari `DB_KEY`.
 - Aktifkan enkripsi disk penuh di server sebagai lapisan tambahan.
 - Batasi akses server hanya untuk admin yang dipercaya.
