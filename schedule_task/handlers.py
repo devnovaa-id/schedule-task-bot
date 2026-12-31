@@ -7,22 +7,24 @@ from datetime import date, timedelta
 
 from telebot import types
 
-from . import engine, keyboards, views
+from . import cards, engine, keyboards, views
 from .db import Database
-from .models import STATUS_DONE, STATUS_EXPIRED, STATUS_SKIPPED, TaskDraft
+from .models import ALL_DAYS, STATUS_DONE, STATUS_EXPIRED, STATUS_SKIPPED, TaskDraft
 
 logger = logging.getLogger(__name__)
 
 ADD_FORMAT_HINT = (
-    "Format belum cocok. Contoh:\n"
+    "Hmm, formatnya belum pas. Coba seperti ini:\n"
     "<code>07:00 Ngaji</code>\n"
     "<code>08:00-10:00 Kuliah</code>\n"
     "<code>2026-12-31 09:00 UTS</code>"
 )
 
+WEEKDAYS_MASK = sum(1 << index for index in range(5))
+
 
 class Handlers:
-    """Wires Telegram commands and callbacks to the database and engine."""
+    """Wires Telegram commands, reply buttons, and callbacks to the app."""
 
     def __init__(self, bot, db: Database) -> None:
         self.bot = bot
@@ -42,6 +44,36 @@ class Handlers:
         self.bot.message_handler(func=lambda message: True, content_types=["text"])(self.on_text)
         self.bot.callback_query_handler(func=lambda call: True)(self.on_callback)
 
+    def _send_today(self, chat_id: int) -> None:
+        image, caption, keyboard = views.today_view(self.db, chat_id, engine.now())
+        self.bot.send_photo(
+            chat_id,
+            views.photo_input(image),
+            caption=caption,
+            reply_markup=keyboard,
+            parse_mode="HTML",
+        )
+
+    def _edit_or_send_today(self, call) -> None:
+        chat_id = call.message.chat.id
+        image, caption, keyboard = views.today_view(self.db, chat_id, engine.now())
+        if getattr(call.message, "photo", None):
+            try:
+                media = types.InputMediaPhoto(views.photo_input(image), caption=caption, parse_mode="HTML")
+                self.bot.edit_message_media(media, chat_id, call.message.message_id, reply_markup=keyboard)
+                return
+            except Exception as exc:
+                if "message is not modified" in str(exc):
+                    return
+                logger.warning("failed to refresh today card in place, sending a new one", exc_info=True)
+        self.bot.send_photo(
+            chat_id,
+            views.photo_input(image),
+            caption=caption,
+            reply_markup=keyboard,
+            parse_mode="HTML",
+        )
+
     def _send_confirm(self, chat_id: int) -> None:
         draft = self.pending[chat_id]
         conflicts = engine.find_overlaps(draft, self.db.list_tasks(chat_id))
@@ -60,14 +92,19 @@ class Handlers:
         )
 
     def cmd_start(self, message) -> None:
-        self.bot.send_message(message.chat.id, views.MENU_TEXT, reply_markup=keyboards.main_menu())
+        self.bot.send_photo(
+            message.chat.id,
+            views.photo_input(cards.render_welcome()),
+            caption=views.MENU_TEXT,
+            reply_markup=keyboards.reply_menu(),
+            parse_mode="HTML",
+        )
 
     def cmd_help(self, message) -> None:
-        self.bot.send_message(message.chat.id, views.HELP_TEXT, reply_markup=keyboards.main_menu())
+        self.bot.send_message(message.chat.id, views.HELP_TEXT, reply_markup=keyboards.reply_menu())
 
     def cmd_today(self, message) -> None:
-        text, keyboard = views.today_view(self.db, message.chat.id, engine.now())
-        self.bot.send_message(message.chat.id, text, reply_markup=keyboard)
+        self._send_today(message.chat.id)
 
     def cmd_list(self, message) -> None:
         text, keyboard = views.list_view(self.db, message.chat.id)
@@ -77,7 +114,7 @@ class Handlers:
         chat_id = message.chat.id
         self.awaiting.discard(chat_id)
         self.pending.pop(chat_id, None)
-        self.bot.send_message(chat_id, "Dibatalkan. Ketik /menu untuk kembali.")
+        self.bot.send_message(chat_id, "Dibatalkan. Pilih menu di bawah kalau mau lanjut.")
 
     def cmd_add(self, message) -> None:
         chat_id = message.chat.id
@@ -105,10 +142,27 @@ class Handlers:
 
     def on_text(self, message) -> None:
         chat_id = message.chat.id
-        if chat_id not in self.awaiting:
-            self.bot.send_message(chat_id, "Ketik /menu untuk membuka menu.")
+        label = (message.text or "").strip()
+        if label == keyboards.REPLY_TODAY:
+            self.awaiting.discard(chat_id)
+            self._send_today(chat_id)
             return
-        draft = engine.parse_task_input(message.text)
+        if label == keyboards.REPLY_ADD:
+            self.awaiting.discard(chat_id)
+            self._ask_for_task(chat_id)
+            return
+        if label == keyboards.REPLY_LIST:
+            self.awaiting.discard(chat_id)
+            self.cmd_list(message)
+            return
+        if label == keyboards.REPLY_HELP:
+            self.awaiting.discard(chat_id)
+            self.cmd_help(message)
+            return
+        if chat_id not in self.awaiting:
+            self.bot.send_message(chat_id, "Pilih salah satu menu di bawah, atau ketik /help.")
+            return
+        draft = engine.parse_task_input(label)
         if not draft:
             self.bot.reply_to(message, ADD_FORMAT_HINT)
             return
@@ -117,8 +171,6 @@ class Handlers:
         self._send_confirm(chat_id)
 
     def on_callback(self, call) -> None:
-        chat_id = call.message.chat.id
-        message_id = call.message.message_id
         data = call.data or ""
         if data.startswith("m:"):
             self._handle_menu(call, data[2:])
@@ -126,6 +178,8 @@ class Handlers:
             self._toggle_pre_alert(call)
         elif data.startswith("wd:"):
             self._toggle_weekday(call, int(data[3:]))
+        elif data.startswith("wpreset:"):
+            self._apply_preset(call, data.split(":", 1)[1])
         elif data == "ws":
             self._save_draft(call)
         elif data == "wc":
@@ -134,15 +188,15 @@ class Handlers:
             self._handle_reminder_action(call)
         elif data.startswith(("tog:", "del:")):
             self._handle_list_action(call)
-        logger.debug("unhandled callback data %r from chat %s", data, chat_id)
+        else:
+            logger.debug("unhandled callback data %r from chat %s", data, call.message.chat.id)
 
     def _handle_menu(self, call, action: str) -> None:
         chat_id = call.message.chat.id
         message_id = call.message.message_id
         if action == "today":
             self.bot.answer_callback_query(call.id)
-            text, keyboard = views.today_view(self.db, chat_id, engine.now())
-            self.bot.edit_message_text(text, chat_id, message_id, reply_markup=keyboard)
+            self._edit_or_send_today(call)
         elif action == "add":
             self.bot.answer_callback_query(call.id)
             self._ask_for_task(chat_id)
@@ -157,7 +211,7 @@ class Handlers:
     def _require_draft(self, call) -> TaskDraft | None:
         draft = self.pending.get(call.message.chat.id)
         if not draft:
-            self.bot.answer_callback_query(call.id, "Sesi habis, mulai lagi lewat /add.")
+            self.bot.answer_callback_query(call.id, "Sesi habis, mulai lagi lewat tombol Tambah Jadwal.")
         return draft
 
     def _toggle_weekday(self, call, index: int) -> None:
@@ -165,6 +219,17 @@ class Handlers:
         if not draft:
             return
         draft.days ^= 1 << index
+        self.bot.answer_callback_query(call.id)
+        self._edit_confirm(call.message.chat.id, call.message.message_id)
+
+    def _apply_preset(self, call, preset: str) -> None:
+        draft = self._require_draft(call)
+        if not draft:
+            return
+        if preset == "all":
+            draft.days = ALL_DAYS
+        elif preset == "weekdays":
+            draft.days = WEEKDAYS_MASK
         self.bot.answer_callback_query(call.id)
         self._edit_confirm(call.message.chat.id, call.message.message_id)
 
@@ -202,7 +267,9 @@ class Handlers:
         self.pending.pop(call.message.chat.id, None)
         self.bot.answer_callback_query(call.id)
         self.bot.edit_message_text(
-            "❌ Dibatalkan. Ketik /menu untuk kembali.", call.message.chat.id, call.message.message_id
+            "❌ Dibatalkan. Pilih menu di bawah kalau mau lanjut.",
+            call.message.chat.id,
+            call.message.message_id,
         )
 
     def _handle_reminder_action(self, call) -> None:
@@ -229,8 +296,9 @@ class Handlers:
             self.bot.answer_callback_query(call.id, f"Ditunda {minutes} menit ⏰")
             card = views.snooze_card(task.title, minutes, until)
         if views.is_today_view(call.message):
-            text, keyboard = views.today_view(self.db, chat_id, engine.now())
-            self.bot.edit_message_text(text, chat_id, message_id, reply_markup=keyboard)
+            self._edit_or_send_today(call)
+        elif getattr(call.message, "photo", None):
+            self.bot.edit_message_caption(caption=card, chat_id=chat_id, message_id=message_id)
         else:
             self.bot.edit_message_text(card, chat_id, message_id)
 

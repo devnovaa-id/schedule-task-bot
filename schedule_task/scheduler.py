@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import engine, keyboards, views
+from . import cards, engine, keyboards, views
 from .db import Database
 
 logger = logging.getLogger(__name__)
@@ -54,10 +54,14 @@ class Scheduler:
             if not action:
                 continue
             kind = "pre" if action == "pre" else ("first" if progress.last_alert is None else "repeat")
-            markup = None if action == "pre" else keyboards.alert_keyboard(task, day.isoformat())
+            markup = keyboards.alert_keyboard(task, day.isoformat()) if action == "alert" else None
             try:
-                self.bot.send_message(
-                    task.chat_id, views.alert_text(task, at, kind), reply_markup=markup, parse_mode="HTML"
+                self.bot.send_photo(
+                    task.chat_id,
+                    views.photo_input(cards.render_alert(task, at, kind)),
+                    caption=views.alert_caption(task, at, kind),
+                    reply_markup=markup,
+                    parse_mode="HTML",
                 )
             except Exception:
                 # Leave progress untouched so the next tick retries the alert.

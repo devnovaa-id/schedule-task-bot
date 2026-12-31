@@ -36,7 +36,7 @@ sebagai pull request.
 
 - Ikuti struktur modul yang ada di [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   Aturan jadwal masuk `engine.py`, akses data masuk `db.py`, teks dan tombol
-  masuk `views.py` dan `keyboards.py`.
+  masuk `views.py` dan `keyboards.py`, gambar kartu masuk `cards.py`.
 - Fungsi dan class diberi type hint dan docstring singkat.
 - Komentar menjelaskan alasan, bukan mengulang isi baris.
 - `engine.py` harus tetap murni: waktu dikirim sebagai argumen, tidak memanggil

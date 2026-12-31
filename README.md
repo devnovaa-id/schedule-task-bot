@@ -3,9 +3,12 @@
 Bot Telegram pengingat kegiatan harian untuk jadwal padat. Setiap kegiatan
 adalah blok waktu (`08:00-10:00 Kuliah`), bot mengingatkan sebelum blok dimulai,
 mengulang sampai ditekan selesai, dan menampilkan sisa waktu kosong per hari.
+Tampilan memakai kartu gambar yang digambar dengan Pillow dan menu tombol
+bawah yang selalu terlihat.
 
-Dibangun dengan Python 3.10+ dan [pyTelegramBotAPI](https://github.com/eternnoir/pyTelegramBotAPI),
-data disimpan di SQLite. Tanpa server database, tanpa cron, satu proses saja.
+Dibangun dengan Python 3.10+, [pyTelegramBotAPI](https://github.com/eternnoir/pyTelegramBotAPI),
+dan [Pillow](https://python-pillow.org). Data disimpan di SQLite. Tanpa server
+database, tanpa cron, satu proses saja.
 
 ## Fitur
 
@@ -19,6 +22,13 @@ data disimpan di SQLite. Tanpa server database, tanpa cron, satu proses saja.
 - **Jadwal berulang** per hari dalam seminggu, atau **sekali jalan** dengan tanggal.
 - **Deteksi bentrok** saat menambah jadwal yang tumpang tindih.
 - **Kelola jadwal** lewat tombol: jeda, aktifkan lagi, hapus.
+- **Kartu visual (Pillow).** Kartu sambutan, garis waktu harian, dan pengingat
+digambar sebagai PNG, bukan tumpukan teks dan emoji.
+- **Menu bawah permanen.** Empat tombol besar selalu ada: Hari Ini, Tambah
+Jadwal, Semua Jadwal, Bantuan.
+- **Kontrol satu ketuk.** Tombol jawaban memakai kata lengkap: Selesai, Lewati,
+Tunda 5 menit, Tunda 15 menit. Wizard punya tombol cepat Tiap hari dan
+Senin-Jumat.
 - **Tahan restart.** Jadwal dan status hari ini ada di SQLite, bukan di memori.
 
 ## Cara Kerja Pengingat
@@ -46,8 +56,9 @@ schedule-task-bot/
 │   ├── models.py         dataclass Task, Progress, TaskDraft, konstanta
 │   ├── engine.py         aturan jadwal murni tanpa I/O dan tanpa Telegram
 │   ├── db.py             lapisan SQLite (Database)
-│   ├── keyboards.py      semua inline keyboard dan format callback_data
-│   ├── views.py          semua teks pesan dan format HTML
+│   ├── cards.py          render kartu PNG dengan Pillow
+│   ├── keyboards.py      semua keyboard dan format callback_data
+│   ├── views.py          teks caption, pesan, dan format HTML
 │   ├── handlers.py       handler perintah dan callback Telegram
 │   └── scheduler.py      loop pengingat tiap 15 detik
 ├── tests/
@@ -68,6 +79,7 @@ Pemisahan lapisan:
 - `models.py` hanya bentuk data.
 - `engine.py` hanya aturan dan perhitungan. Mudah dites dengan jam palsu.
 - `db.py` hanya baca tulis SQLite.
+- `cards.py` hanya menggambar kartu PNG dari model, tanpa I/O.
 - `views.py` dan `keyboards.py` hanya tampilan.
 - `handlers.py` merangkai Telegram ke `db` dan `engine`.
 - `scheduler.py` mengirim pengingat tanpa peduli bagaimana jadwal dibuat.
@@ -150,8 +162,10 @@ WantedBy=multi-user.target
 Format jam menerima `H:MM` atau `HH:MM`, pemisah blok `-`. Judul kegiatan
 maksimal 80 karakter.
 
-Menu `/today` menampilkan tombol ✅ dan ⏭️ untuk setiap kegiatan yang belum
-selesai, jadi status bisa diubah tanpa menunggu pengingat muncul.
+Menu `/today` menampilkan kartu garis waktu berisi tombol ✅ dan ⏭️ untuk
+setiap kegiatan yang belum selesai, jadi status bisa diubah tanpa menunggu
+pengingat muncul. Tombol 🔄 Segarkan menggambar ulang kartu dengan waktu
+terbaru.
 
 ## Data
 
@@ -173,7 +187,8 @@ venv/bin/python -m unittest discover -s tests -v
 ```
 
 Tes tidak membutuhkan token Telegram. Bot Telegram diganti objek palsu, jadi
-alur wizard, tombol, scheduler, dan pengiriman ulang bisa diuji offline.
+alur wizard, tombol, scheduler, pengiriman ulang, dan render kartu PNG bisa
+diuji offline.
 
 ## Kontribusi
 

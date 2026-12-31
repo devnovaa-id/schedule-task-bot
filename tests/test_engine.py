@@ -1,14 +1,23 @@
+import io
 import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from schedule_task import engine, keyboards, views
+from PIL import Image
+from telebot import types
+
+from schedule_task import cards, engine, keyboards, views
 from schedule_task.db import Database
 from schedule_task.handlers import Handlers
 from schedule_task.models import Progress, Task, TaskDraft
 from schedule_task.scheduler import Scheduler
+
+
+def png_bytes(photo: types.InputFile) -> bytes:
+    photo.file.seek(0)
+    return photo.file.read()
 
 
 def make_task(**overrides) -> Task:
@@ -113,7 +122,10 @@ class DayLayoutTests(unittest.TestCase):
         ordered = engine.day_blocks(blocks, at(0, 0).date())
         self.assertEqual([task.id for task in ordered], [1, 2, 3])
         gaps = engine.free_gaps(ordered, at(0, 0).date())
-        self.assertEqual([(start.strftime("%H:%M"), end.strftime("%H:%M")) for start, end in gaps], [("10:00", "10:15"), ("12:00", "13:00")])
+        self.assertEqual(
+            [(start.strftime("%H:%M"), end.strftime("%H:%M")) for start, end in gaps],
+            [("10:00", "10:15"), ("12:00", "13:00")],
+        )
         self.assertEqual(sum(engine.task_duration_minutes(task) for task in ordered), 225)
         self.assertEqual(engine.format_duration(225), "3j 45m")
         self.assertEqual(engine.format_duration(45), "45m")
@@ -133,14 +145,53 @@ class DayLayoutTests(unittest.TestCase):
         self.assertEqual(engine.days_label(make_task(date="2025-01-08")), "2025-01-08")
 
 
+class CardRenderingTests(unittest.TestCase):
+    def assert_png(self, data: bytes, min_height: int) -> None:
+        self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+        image = Image.open(io.BytesIO(data))
+        self.assertEqual(image.width, cards.WIDTH)
+        self.assertGreaterEqual(image.height, min_height)
+        self.assertLess(image.size[1], 2200)
+
+    def test_welcome_card(self):
+        self.assert_png(cards.render_welcome(), 800)
+
+    def test_today_card_with_blocks_and_gaps(self):
+        day = at(0, 0).date()
+        blocks = [
+            make_task(id=1, title="Kuliah Rekayasa Perangkat Lunak", time="08:00", end_time="10:00"),
+            make_task(id=2, title="Riset", time="10:15", end_time="12:00"),
+        ]
+        progress = {1: Progress(status="done"), 2: Progress()}
+        self.assert_png(cards.render_today(blocks, progress, at(9, 12)), 900)
+
+    def test_today_card_empty_and_long_titles(self):
+        self.assert_png(cards.render_today([], {}, at(9, 0)), 600)
+        long_title = "Kegiatan dengan judul yang sangat panjang sekali sampai harus dipotong rapi di kartu"
+        blocks = [make_task(id=1, title=long_title, time="08:00", end_time="17:00")]
+        self.assert_png(cards.render_today(blocks, {1: Progress()}, at(9, 0)), 700)
+
+    def test_alert_cards_all_kinds(self):
+        task = make_task(title="Kuliah", time="08:00", end_time="10:00")
+        for kind, minutes in (("pre", 7), ("first", 8), ("repeat", 8)):
+            with self.subTest(kind=kind):
+                self.assert_png(cards.render_alert(task, at(minutes, 0), kind), 700)
+
+
 class FakeBot:
     def __init__(self):
         self.sent = []
+        self.photos = []
         self.edits = []
+        self.caption_edits = []
+        self.media_edits = []
         self.answered = []
 
     def send_message(self, chat_id, text, reply_markup=None, parse_mode=None):
         self.sent.append((chat_id, text, reply_markup))
+
+    def send_photo(self, chat_id, photo, caption=None, reply_markup=None, parse_mode=None):
+        self.photos.append((chat_id, photo, caption, reply_markup))
 
     def reply_to(self, message, text, **kwargs):
         self.sent.append((message.chat.id, text, None))
@@ -148,19 +199,27 @@ class FakeBot:
     def edit_message_text(self, text, chat_id, message_id, reply_markup=None):
         self.edits.append((chat_id, message_id, text, reply_markup))
 
+    def edit_message_caption(self, caption=None, chat_id=None, message_id=None, reply_markup=None):
+        self.caption_edits.append((chat_id, message_id, caption, reply_markup))
+
+    def edit_message_media(self, media, chat_id=None, message_id=None, reply_markup=None):
+        self.media_edits.append((chat_id, message_id, media, reply_markup))
+
     def answer_callback_query(self, cid, text=None, show_alert=False):
         self.answered.append(text)
 
 
-def message(chat_id, text, message_id=1):
-    return SimpleNamespace(chat=SimpleNamespace(id=chat_id), text=text, message_id=message_id)
+def message(chat_id, text=None, message_id=1, caption=None, photo=None):
+    return SimpleNamespace(
+        chat=SimpleNamespace(id=chat_id), text=text, caption=caption, photo=photo, message_id=message_id
+    )
 
 
-def callback(chat_id, data, message_id=1, text=""):
+def callback(chat_id, data, message_id=1, text=None, caption=None, photo=None):
     return SimpleNamespace(
         id="cb",
         data=data,
-        message=message(chat_id, text, message_id),
+        message=message(chat_id, text, message_id, caption, photo),
         from_user=SimpleNamespace(id=chat_id),
     )
 
@@ -175,17 +234,29 @@ class BotFlowTests(unittest.TestCase):
         self.handlers = Handlers(self.fake, self.db)
         self.chat_id = 12345
 
-    def test_wizard_creates_task_with_range_and_weekday_toggle(self):
+    def test_start_sends_welcome_card_and_reply_menu(self):
+        self.handlers.cmd_start(message(self.chat_id, "/start"))
+        chat_id, photo, caption, markup = self.fake.photos[-1]
+        self.assertIsInstance(photo, types.InputFile)
+        self.assertTrue(png_bytes(photo).startswith(b"\x89PNG"))
+        self.assertIn("Schedule Task", caption)
+        labels = [button["text"] for row in markup.keyboard for button in row]
+        self.assertIn(keyboards.REPLY_TODAY, labels)
+        self.assertIn(keyboards.REPLY_ADD, labels)
+
+    def test_wizard_creates_task_with_range_and_presets(self):
         self.handlers.cmd_add(message(self.chat_id, "/add 08:00-10:00 Kuliah"))
         self.assertIn(self.chat_id, self.handlers.pending)
         self.assertIn("08:00-10:00", self.fake.sent[-1][1])
+        self.handlers.on_callback(callback(self.chat_id, "wpreset:weekdays"))
+        self.assertEqual(self.handlers.pending[self.chat_id].days, 0b0011111)
         self.handlers.on_callback(callback(self.chat_id, "wd:0"))
-        self.assertEqual(self.handlers.pending[self.chat_id].days, 126)
+        self.assertEqual(self.handlers.pending[self.chat_id].days, 0b0011110)
         self.handlers.on_callback(callback(self.chat_id, "ws"))
         tasks = self.db.list_tasks(self.chat_id)
         self.assertEqual(len(tasks), 1)
         self.assertEqual(tasks[0].end_time, "10:00")
-        self.assertEqual(tasks[0].days, 126)
+        self.assertEqual(tasks[0].days, 0b0011110)
 
     def test_overdue_task_saved_today_is_marked_expired(self):
         self.handlers.cmd_add(message(self.chat_id, "/add 00:01 Lewat"))
@@ -214,21 +285,43 @@ class BotFlowTests(unittest.TestCase):
         self.assertNotIn(self.chat_id, self.handlers.awaiting)
         self.assertEqual(self.handlers.pending[self.chat_id].time, "23:59")
 
-    def test_ack_from_today_view_updates_status_and_rerenders(self):
+    def test_reply_menu_buttons_trigger_actions(self):
+        self.handlers.on_text(message(self.chat_id, keyboards.REPLY_TODAY))
+        self.assertTrue(png_bytes(self.fake.photos[-1][1]).startswith(b"\x89PNG"))
+        self.handlers.on_text(message(self.chat_id, keyboards.REPLY_ADD))
+        self.assertIn(self.chat_id, self.handlers.awaiting)
+        self.handlers.on_text(message(self.chat_id, keyboards.REPLY_LIST))
+        self.assertNotIn(self.chat_id, self.handlers.awaiting)
+        self.assertIn("Semua jadwal", self.fake.sent[-1][1])
+
+    def test_ack_from_today_card_rerenders_media(self):
         task_id = self.db.add_task(self.chat_id, "Ngaji", "07:00", None, 127, None, 10)
         today = engine.now().date()
-        text, _ = views.today_view(self.db, self.chat_id, engine.now())
-        self.handlers.on_callback(callback(self.chat_id, f"ack:{task_id}:{today.isoformat()}", text=text))
+        _, caption, _ = views.today_view(self.db, self.chat_id, engine.now())
+        self.handlers.on_callback(
+            callback(self.chat_id, f"ack:{task_id}:{today.isoformat()}", caption=caption, photo=[object()])
+        )
         self.assertEqual(self.db.get_progress(task_id, today).status, "done")
-        self.assertIn("✅", self.fake.edits[-1][2])
+        self.assertEqual(len(self.fake.media_edits), 1)
+        media = self.fake.media_edits[0][2]
+        self.assertIsInstance(media.media, types.InputFile)
+        self.assertTrue(png_bytes(media.media).startswith(b"\x89PNG"))
+        self.assertTrue(media.caption.startswith("📅"))
 
-    def test_skip_and_snooze_from_alert_card(self):
+    def test_skip_and_snooze_from_alert_card_edit_caption(self):
         task_id = self.db.add_task(self.chat_id, "Kuliah", "08:00", "10:00", 127, None, 10)
         day = engine.now().date().isoformat()
-        self.handlers.on_callback(callback(self.chat_id, f"snz:{task_id}:{day}:15", text="⏰ Saatnya mulai"))
+        alert_caption = "⏰ <b>Saatnya mulai</b> · <b>Kuliah</b>"
+        self.handlers.on_callback(
+            callback(self.chat_id, f"snz:{task_id}:{day}:15", caption=alert_caption, photo=[object()])
+        )
         self.assertIsNotNone(self.db.get_progress(task_id, engine.now().date()).snooze_until)
-        self.handlers.on_callback(callback(self.chat_id, f"skip:{task_id}:{day}", text="⏰ Saatnya mulai"))
+        self.assertIn("ditunda 15 menit", self.fake.caption_edits[-1][2])
+        self.handlers.on_callback(
+            callback(self.chat_id, f"skip:{task_id}:{day}", caption=alert_caption, photo=[object()])
+        )
         self.assertEqual(self.db.get_progress(task_id, engine.now().date()).status, "skipped")
+        self.assertIn("Dilewati", self.fake.caption_edits[-1][2])
 
     def test_list_toggle_and_delete(self):
         task_id = self.db.add_task(self.chat_id, "Ngaji", "07:00", None, 127, None, 10)
@@ -240,19 +333,22 @@ class BotFlowTests(unittest.TestCase):
 
     def test_unknown_callback_task_is_rejected(self):
         today = engine.now().date().isoformat()
-        self.handlers.on_callback(callback(self.chat_id, f"ack:999:{today}", text="⏰ Saatnya mulai"))
+        self.handlers.on_callback(
+            callback(self.chat_id, f"ack:999:{today}", caption="⏰ Saatnya", photo=[object()])
+        )
         self.assertEqual(self.fake.answered[-1], "Jadwal tidak ditemukan.")
 
-    def test_today_view_lists_blocks_gaps_and_summary(self):
+    def test_today_view_caption_keyboard(self):
         day = datetime(2025, 1, 8, 8, 12, tzinfo=engine.TZ)
         self.db.add_task(self.chat_id, "Kuliah", "08:00", "10:00", 127, None, 10)
         self.db.add_task(self.chat_id, "Riset", "10:15", "12:00", 127, None, 10)
-        text, keyboard = views.today_view(self.db, self.chat_id, day)
-        self.assertIn("▶️ <b>Sekarang</b> 08:00-10:00 Kuliah", text)
-        self.assertIn("🟢 <b>Kosong</b> 10:00-10:15 · 15m", text)
-        self.assertIn("⏱️ Terpakai 3j 45m · Kosong 15m", text)
+        image, caption, keyboard = views.today_view(self.db, self.chat_id, day)
+        self.assertTrue(image.startswith(b"\x89PNG"))
+        self.assertIn("Rabu, 8 Jan 2025", caption)
+        self.assertIn("2 blok", caption)
         datas = [button.callback_data for row in keyboard.keyboard for button in row]
         self.assertIn("ack:1:2025-01-08", datas)
+        self.assertIn("m:today", datas)
 
 
 class SchedulerTests(unittest.TestCase):
@@ -268,20 +364,22 @@ class SchedulerTests(unittest.TestCase):
         self.db.add_task(1, "Kuliah", "08:00", "10:00", 127, None, 10)
         base = datetime(2025, 1, 8, 7, 50, tzinfo=engine.TZ)
         self.assertEqual(self.scheduler.check_once(base), 1)
-        self.assertIn("10 menit lagi", self.fake.sent[0][1])
+        self.assertIn("10 menit lagi", self.fake.photos[0][2])
+        self.assertTrue(png_bytes(self.fake.photos[0][1]).startswith(b"\x89PNG"))
+        self.assertIsNone(self.fake.photos[0][3])
         self.assertEqual(self.scheduler.check_once(base), 0)
         self.assertEqual(self.scheduler.check_once(base + timedelta(minutes=10)), 1)
-        self.assertIn("Saatnya mulai", self.fake.sent[1][1])
+        self.assertIn("Saatnya mulai", self.fake.photos[1][2])
         self.assertEqual(self.scheduler.check_once(base + timedelta(minutes=12)), 0)
         self.assertEqual(self.scheduler.check_once(base + timedelta(minutes=15)), 1)
-        self.assertIn("Belum selesai", self.fake.sent[2][1])
-        datas = [button.callback_data for row in self.fake.sent[2][2].keyboard for button in row]
+        self.assertIn("Belum selesai", self.fake.photos[2][2])
+        datas = [button.callback_data for row in self.fake.photos[2][3].keyboard for button in row]
         self.assertIn("ack:1:2025-01-08", datas)
         self.assertIn("snz:1:2025-01-08:15", datas)
 
     def test_send_failure_keeps_progress_for_retry(self):
         class FailingBot(FakeBot):
-            def send_message(self, *args, **kwargs):
+            def send_photo(self, *args, **kwargs):
                 raise RuntimeError("network down")
 
         self.db.add_task(1, "Kuliah", "08:00", None, 127, None, 0)

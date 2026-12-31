@@ -14,9 +14,11 @@ menambah fitur.
                          ▼              ▼
                  ┌──────────────┐  ┌──────────────┐
                  │  engine.py   │  │  views.py    │
-                 │  aturan murni│  │  teks HTML   │
+                 │  aturan murni│  │  caption HTML│
                  └──────▲───────┘  │  keyboards.py│
                         │          │  tombol      │
+                        │          │  cards.py    │
+                        │          │  kartu PNG   │
                         │          └──────┬───────┘
                         │                 │
                  ┌──────┴───────┐         │
@@ -40,6 +42,8 @@ Aturan ketergantungan:
   database, Telegram, atau waktu sistem (waktu selalu dikirim sebagai argumen).
 - `db.py` hanya berbicara dengan SQLite. Tidak tahu Telegram, tidak tahu aturan
   pengingat.
+- `cards.py` hanya menggambar PNG dari model. Tanpa database dan tanpa
+  Telegram.
 - `views.py` dan `keyboards.py` tidak mengimpor `handlers` atau `scheduler`.
 - `handlers.py` dan `scheduler.py` adalah komposisi. Keduanya memakai `db`,
   `engine`, `views`, dan `keyboards`.
@@ -55,6 +59,10 @@ Aturan ketergantungan:
    jamnya sudah lewat, `db.update_progress` menandai `expired` untuk hari ini
    supaya tidak ada alert basi.
 6. Scheduler tidak perlu diberi tahu. Tick berikutnya membaca ulang database.
+
+Menu bawah permanen (`ReplyKeyboardMarkup`) memanggil aksi yang sama dengan
+perintah: Hari Ini, Tambah Jadwal, Semua Jadwal, Bantuan. Handler memeriksa
+label menu sebelum memproses teks wizard.
 
 Jika proses mati di tengah wizard, draf hilang dan pengguna tinggal mengulang
 `/add`. Tidak ada data penting yang hilang.
@@ -107,6 +115,8 @@ Telegram membatasi 64 byte per `callback_data`.
 | `wp` | Wizard pra-alert | Toggle pra-alert 10 menit dan mati |
 | `ws` | Wizard simpan | Validasi, simpan, tandai lewat jika perlu |
 | `wc` | Wizard batal | Buang draft |
+| `wpreset:all` | Wizard cepat | Set semua hari |
+| `wpreset:weekdays` | Wizard cepat | Set Senin sampai Jumat |
 | `ack:<task_id>:<YYYY-MM-DD>` | Alert, `/today` | Tandai selesai |
 | `skip:<task_id>:<YYYY-MM-DD>` | Alert, `/today` | Tandai lewati |
 | `snz:<task_id>:<YYYY-MM-DD>:<menit>` | Alert | Set `snooze_until` |
@@ -115,6 +125,29 @@ Telegram membatasi 64 byte per `callback_data`.
 
 Tanggal disertakan di callback pengingat supaya tombol pada pesan lama tetap
 menulis ke tanggal yang benar.
+
+## Kartu Visual
+
+`cards.py` menggambar tiga kartu PNG dengan Pillow dan font DejaVu Sans:
+
+- `render_welcome()`: banner `/start`.
+- `render_today(blocks, progress, at)`: garis waktu, dua panel ringkasan
+  (Sekarang dan Berikutnya), blok berwarna sesuai status, celah kosong, dan
+  footer total waktu.
+- `render_alert(task, at, kind)`: pengingat dengan tema warna berbeda untuk
+  `pre` (kuning), `first` (ungu), dan `repeat` (merah muda), plus bilah
+  progres blok berjalan.
+
+Semua fungsi mengembalikan bytes PNG, sehingga mudah diuji dan dipakai ulang.
+Telegram menerima kartu lewat `send_photo`:
+
+- `/start` mengirim `render_welcome()` dengan caption dan reply menu.
+- `/today` mengirim `render_today()` dengan caption dan inline keyboard.
+- Scheduler mengirim `render_alert()` dengan caption dan tombol jawaban.
+- Saat tombol dijawab, handler memakai `edit_message_media` untuk kartu
+  `/today` dan `edit_message_caption` untuk kartu pengingat, jadi chat tidak
+  dipenuhi pesan baru. Jika edit media gagal, handler mengirim kartu baru.
+- Tombol 🔄 Segarkan menggambar ulang kartu `/today` di pesan yang sama.
 
 ## Model Data
 
@@ -166,7 +199,8 @@ Contoh menambah kolom prioritas:
    database lama perlu dipertahankan (`ALTER TABLE` dicek lewat
    `PRAGMA table_info`).
 3. Tambah aturan di `engine.py` jika mempengaruhi penjadwalan.
-4. Tampilkan di `views.py`, tombol di `keyboards.py` beserta kontrak callback.
+4. Tampilkan di `views.py` atau `cards.py`, tombol di `keyboards.py` beserta
+   kontrak callback.
 5. Tangani di `handlers.py`.
 6. Tambah tes di `tests/`. Tes engine harus memakai jam tetap, tes scheduler
    memakai `check_once(at)`.
@@ -179,6 +213,7 @@ Contoh menambah kolom prioritas:
 - pra-alert, alert ulang, snooze, jeda, sekali jalan, dan status,
 - urutan blok harian, celah kosong, durasi, deteksi bentrok,
 - alur wizard, simpan, ack, skip, snooze, daftar, toggling, hapus,
-- scheduler termasuk retry setelah pengiriman gagal.
+- scheduler termasuk retry setelah pengiriman gagal,
+- render semua kartu PNG (ukuran dan format valid).
 
 Semua lewat `unittest` bawaan tanpa dependensi tes dan tanpa jaringan.
